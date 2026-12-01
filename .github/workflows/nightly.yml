@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Install the latest nightly
         run: |
@@ -43,7 +43,7 @@ jobs:
         working-directory: apps
         run: |
           export __CARGO_TESTS_ONLY_SRC_ROOT=$PWD/../target/linux-none/std-src/library
-          cargo build -p examples -Zbuild-std=std,panic_abort 2>&1 | tee ../step.log
+          cargo build --locked -p examples -Zbuild-std=std,panic_abort 2>&1 | tee ../step.log
           for p in hello threads collections; do
             ./target/x86_64-unknown-linux-none/debug/$p 2>&1 | tee -a ../step.log
           done

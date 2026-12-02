@@ -283,6 +283,7 @@ fn check_clib_more(e: &Env) {
         "ppoll 0 1 revents 1\n",
         "if_nametoindex lo 1 none 0 19\n",
         "sendmmsg 2 3 5 recvmmsg 2 one three\n",
+        "setuid 0 threads -1 11 fork child Some(0) joined 0\n",
     ] {
         has(&out, line);
     }

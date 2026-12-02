@@ -119,8 +119,10 @@ pub unsafe fn spawn(stack_size: usize, entry: unsafe fn(*mut u8), arg: *mut u8) 
         | sys::CLONE_PARENT_SETTID
         | sys::CLONE_CHILD_CLEARTID;
     let tid = unsafe { (*ctl).tid.as_ptr() };
+    SPAWNED.fetch_add(1, AcqRel);
     let r = unsafe { arch::clone_thread(flags, sp, tid, tid, tp) };
     if r < 0 {
+        SPAWNED.fetch_sub(1, AcqRel);
         let _ = unsafe { sys::munmap(base, map_len) };
         return Err(-r as i32);
     }
@@ -144,6 +146,8 @@ extern "C" fn thread_start(arg: *mut u8) -> ! {
             signal::disable_altstack();
         }
         let (base, len) = ((*ctl).map_base, (*ctl).map_len);
+        // nothing left to run here but the exit
+        SPAWNED.fetch_sub(1, AcqRel);
         if (*ctl).state.swap(FINISHED, AcqRel) == DETACHED {
             // Nobody will join us: free our own mapping on the way out. Our
             // clear-tid word lives in it, so unregister that first; otherwise
@@ -154,6 +158,21 @@ extern "C" fn thread_start(arg: *mut u8) -> ! {
         }
         sys::exit_thread(0)
     }
+}
+
+/// Threads started with `spawn` that have not exited: the process has
+/// this many plus the main thread. clib's `setuid` and friends refuse
+/// while it is nonzero, as their syscalls change only the calling thread.
+static SPAWNED: AtomicUsize = AtomicUsize::new(0);
+
+/// The number of threads `spawn` started that are still running.
+pub fn spawned() -> usize {
+    SPAWNED.load(Acquire)
+}
+
+/// In a forked child: the other threads were not copied.
+pub fn forked() {
+    SPAWNED.store(0, Release);
 }
 
 /// Run on each spawned thread as it finishes (not on the main thread): the

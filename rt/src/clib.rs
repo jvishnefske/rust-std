@@ -219,24 +219,34 @@ pub extern "C" fn getlogin() -> *mut c_char {
     unsafe { getenv(c"LOGNAME".as_ptr()) }
 }
 
-// The raw syscalls change the calling thread's credentials only: libc's
-// versions signal every thread to make the same call, which the runtime
-// does not do. Call them before starting threads (as `chroot --userspec`
-// and `pre_exec` callbacks do).
+// The raw syscalls change the calling thread's credentials only; libc's
+// versions have every thread make the same call, which the runtime does
+// not do. So that no thread keeps the old credentials, these fail with
+// `EAGAIN` while threads other than the caller run: call them before
+// starting threads, or in a forked child (as `chroot --userspec` and
+// `pre_exec` callbacks do).
+
+/// A credential change, if the caller is the process's only thread.
+fn single_threaded(f: impl FnOnce() -> SysResult) -> c_int {
+    if crate::thread::spawned() != 0 {
+        return ret_int(Err(sys::EAGAIN));
+    }
+    ret_int(f())
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn setuid(uid: uid_t) -> c_int {
-    ret_int(sys::setuid(uid))
+    single_threaded(|| sys::setuid(uid))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn setgid(gid: gid_t) -> c_int {
-    ret_int(sys::setgid(gid))
+    single_threaded(|| sys::setgid(gid))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn setgroups(n: size_t, groups: *const gid_t) -> c_int {
-    ret_int(unsafe { sys::setgroups(n, groups) })
+    single_threaded(|| unsafe { sys::setgroups(n, groups) })
 }
 
 #[unsafe(no_mangle)]
@@ -978,7 +988,13 @@ pub unsafe extern "C" fn getgrnam(name: *const c_char) -> *mut group {
 #[unsafe(no_mangle)]
 pub extern "C" fn fork() -> pid_t {
     // a child with a copy of the address space, like the kernel's fork
-    pthread::with_handlers(|| ret(unsafe { sys::syscall(nr::CLONE, [sys::SIGCHLD, 0, 0, 0, 0, 0]) })) as pid_t
+    pthread::with_handlers(|| {
+        let r = unsafe { sys::syscall(nr::CLONE, [sys::SIGCHLD, 0, 0, 0, 0, 0]) };
+        if r == Ok(0) {
+            crate::thread::forked();
+        }
+        ret(r)
+    }) as pid_t
 }
 
 #[unsafe(no_mangle)]
@@ -2157,16 +2173,20 @@ pub struct timeval {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn utimes(path: *const c_char, tv: *const [timeval; 2]) -> c_int {
+    unsafe { utimes_at(path, tv, 0) }
+}
+
+/// `utimes` and `lutimes`: `utimensat` with the times in nanoseconds, or
+/// null for now.
+unsafe fn utimes_at(path: *const c_char, tv: *const [timeval; 2], flags: u32) -> c_int {
     let ts = (!tv.is_null()).then(|| unsafe { (*tv).each_ref().map(|t| sys::Timespec { sec: t.tv_sec, nsec: t.tv_usec * 1000 }) });
     let p = ts.as_ref().map_or(core::ptr::null(), |t| t.as_ptr());
-    ret_int(unsafe { sys::utimensat(AT_FDCWD, path.cast(), p, 0) })
+    ret_int(unsafe { sys::utimensat(AT_FDCWD, path.cast(), p, flags) })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lutimes(path: *const c_char, tv: *const [timeval; 2]) -> c_int {
-    let ts = (!tv.is_null()).then(|| unsafe { (*tv).each_ref().map(|t| sys::Timespec { sec: t.tv_sec, nsec: t.tv_usec * 1000 }) });
-    let p = ts.as_ref().map_or(core::ptr::null(), |t| t.as_ptr());
-    ret_int(unsafe { sys::utimensat(AT_FDCWD, path.cast(), p, sys::AT_SYMLINK_NOFOLLOW) })
+    unsafe { utimes_at(path, tv, sys::AT_SYMLINK_NOFOLLOW) }
 }
 
 #[unsafe(no_mangle)]

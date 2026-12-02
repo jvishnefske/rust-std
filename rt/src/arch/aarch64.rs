@@ -131,6 +131,12 @@ pub mod nr {
     pub const SCHED_SETAFFINITY: usize = 122;
     pub const RECVMMSG: usize = 243;
     pub const SENDMMSG: usize = 269;
+    pub const SETHOSTNAME: usize = 161;
+    pub const SCHED_GETSCHEDULER: usize = 121;
+    pub const TIMER_CREATE: usize = 107;
+    pub const TIMER_SETTIME: usize = 110;
+    pub const TIMER_GETTIME: usize = 108;
+    pub const TIMER_DELETE: usize = 111;
 }
 
 /// # Safety

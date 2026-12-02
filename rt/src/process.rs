@@ -105,6 +105,10 @@ extern "C" fn vfork_child(arg: *mut u8) -> ! {
 unsafe fn spawn_fork(s: &mut Spawn<'_>, mask: u64) -> SysResult<i32> {
     let [r, w] = sys::pipe2(sys::O_CLOEXEC)?;
     let pid = match unsafe { sys::fork() } {
+        Ok(0) => {
+            crate::thread::forked();
+            0
+        }
         Ok(p) => p as i32,
         Err(e) => {
             let _ = sys::close(r);

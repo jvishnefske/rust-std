@@ -43,6 +43,8 @@ unsafe extern "C" {
     fn fork() -> c_int;
     fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
     fn _exit(code: c_int) -> !;
+    fn getuid() -> u32;
+    fn setuid(uid: u32) -> c_int;
     fn mkdir(path: *const c_char, mode: u32) -> c_int;
     fn rmdir(path: *const c_char) -> c_int;
     fn unlink(path: *const c_char) -> c_int;
@@ -442,6 +444,23 @@ fn main() {
         // st_size: offset 48 on both architectures
         println!("lfs64 {} {r} {}", fd >= 0, end as u64 == st[6] && end > 0);
         close(fd);
+        // setuid changes only the calling thread's credentials, so it is
+        // refused while another thread runs, and allowed again after the
+        // join, or in a forked child (which has one thread)
+        let uid = getuid();
+        let alone = setuid(uid);
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let t = std::thread::spawn(move || rx.recv().ok());
+        let busy = setuid(uid);
+        let busy_errno = errno();
+        // std's fork for pre_exec (fork() here would run the atfork
+        // handlers above); the child reports and exits before any exec
+        let mut cmd = std::process::Command::new("/nonexistent");
+        std::os::unix::process::CommandExt::pre_exec(&mut cmd, move || _exit(if setuid(uid) == 0 { 0 } else { 1 }));
+        let child = cmd.spawn().unwrap().wait().unwrap().code();
+        drop(tx);
+        t.join().unwrap();
+        println!("setuid {alone} threads {busy} {busy_errno} fork child {child:?} joined {}", setuid(uid));
         *__errno_location() = 2;
         perror(c"perror".as_ptr());
     }

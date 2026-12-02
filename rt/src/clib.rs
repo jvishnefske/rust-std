@@ -6,7 +6,7 @@
 //! on the runtime's syscalls. They cover what common crates use (terminals,
 //! mmap, CPU counts, epoll, signals, semaphores, users and groups, fork and
 //! exec, malloc), not all of libc: C stdio is only enough to read
-//! files line by line, and there is no locale.
+//! files line by line, and the only locale is C (with UTF-8 text).
 //!
 //! Variadic functions (`open`, `ioctl`, `syscall`) take their full argument
 //! list: on x86_64 and aarch64 Linux, variadic integer arguments are passed
@@ -210,6 +210,38 @@ pub extern "C" fn getgid() -> gid_t {
 #[unsafe(no_mangle)]
 pub extern "C" fn getegid() -> gid_t {
     sys::getegid()
+}
+
+/// As musl's: the `LOGNAME` variable (there is no utmp to look the
+/// terminal up in).
+#[unsafe(no_mangle)]
+pub extern "C" fn getlogin() -> *mut c_char {
+    unsafe { getenv(c"LOGNAME".as_ptr()) }
+}
+
+// The raw syscalls change the calling thread's credentials only: libc's
+// versions signal every thread to make the same call, which the runtime
+// does not do. Call them before starting threads (as `chroot --userspec`
+// and `pre_exec` callbacks do).
+
+#[unsafe(no_mangle)]
+pub extern "C" fn setuid(uid: uid_t) -> c_int {
+    ret_int(sys::setuid(uid))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn setgid(gid: gid_t) -> c_int {
+    ret_int(sys::setgid(gid))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn setgroups(n: size_t, groups: *const gid_t) -> c_int {
+    ret_int(unsafe { sys::setgroups(n, groups) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sethostname(name: *const c_char, len: size_t) -> c_int {
+    ret_int(unsafe { sys::syscall(nr::SETHOSTNAME, [name as usize, len, 0, 0, 0, 0]) })
 }
 
 /// `struct utsname`: six 65-byte fields, as the kernel's `new_utsname`.
@@ -429,6 +461,11 @@ pub unsafe extern "C" fn posix_madvise(addr: *mut c_void, len: size_t, advice: c
 }
 
 // ---- scheduling ----
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sched_getscheduler(pid: pid_t) -> c_int {
+    ret_int(unsafe { sys::syscall(nr::SCHED_GETSCHEDULER, [pid as usize, 0, 0, 0, 0, 0]) })
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sched_getaffinity(pid: pid_t, size: size_t, mask: *mut c_void) -> c_int {
@@ -1250,6 +1287,27 @@ pub unsafe extern "C" fn fstatvfs(fd: c_int, out: *mut statvfs) -> c_int {
     0
 }
 
+/// `struct statfs` is the kernel's on 64-bit targets (and musl's).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn statfs(path: *const c_char, out: *mut c_void) -> c_int {
+    ret_int(unsafe { sys::syscall(nr::STATFS, [path as usize, out as usize, 0, 0, 0, 0]) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fstatfs(fd: c_int, out: *mut c_void) -> c_int {
+    ret_int(unsafe { sys::syscall(nr::FSTATFS, [fd as usize, out as usize, 0, 0, 0, 0]) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn statfs64(path: *const c_char, out: *mut c_void) -> c_int {
+    unsafe { statfs(path, out) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fstatfs64(fd: c_int, out: *mut c_void) -> c_int {
+    unsafe { fstatfs(fd, out) }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn eventfd(initval: c_uint, flags: c_int) -> c_int {
     ret_int(unsafe { sys::syscall(nr::EVENTFD2, [initval as usize, flags as usize, 0, 0, 0, 0]) })
@@ -1457,6 +1515,62 @@ pub extern "C" fn freeifaddrs(_ifa: *mut c_void) {}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sysinfo(info: *mut c_void) -> c_int {
     ret_int(unsafe { sys::syscall(nr::SYSINFO, [info as usize, 0, 0, 0, 0, 0]) })
+}
+
+// ---- POSIX timers ----
+
+// A `timer_t` is the kernel's timer id. Only `SIGEV_SIGNAL` and
+// `SIGEV_NONE` are supported: `SIGEV_THREAD` runs the callback on a thread
+// libc starts, and there is no `pthread_create` here.
+
+/// `struct sigevent`'s `sigev_notify`, after `sigev_value` and `sigev_signo`.
+const SIGEV_THREAD: c_int = 2;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn timer_create(clock: c_int, sev: *mut c_void, timer: *mut *mut c_void) -> c_int {
+    if !sev.is_null() && unsafe { *sev.cast::<u8>().add(12).cast::<c_int>() } == SIGEV_THREAD {
+        return ret_int(Err(sys::EOPNOTSUPP));
+    }
+    let mut id: c_int = 0;
+    if let Err(e) = unsafe { sys::syscall(nr::TIMER_CREATE, [clock as usize, sev as usize, &raw mut id as usize, 0, 0, 0]) } {
+        return ret_int(Err(e));
+    }
+    unsafe { *timer = id as isize as *mut c_void };
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn timer_settime(timer: *mut c_void, flags: c_int, new: *const c_void, old: *mut c_void) -> c_int {
+    ret_int(unsafe { sys::syscall(nr::TIMER_SETTIME, [timer as usize, flags as usize, new as usize, old as usize, 0, 0]) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn timer_gettime(timer: *mut c_void, cur: *mut c_void) -> c_int {
+    ret_int(unsafe { sys::syscall(nr::TIMER_GETTIME, [timer as usize, cur as usize, 0, 0, 0, 0]) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn timer_delete(timer: *mut c_void) -> c_int {
+    ret_int(unsafe { sys::syscall(nr::TIMER_DELETE, [timer as usize, 0, 0, 0, 0, 0]) })
+}
+
+/// As musl's: the 1, 5 and 15 minute averages from `sysinfo`, whose
+/// `loads` are fixed point with 16 fractional bits.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn getloadavg(avg: *mut f64, n: c_int) -> c_int {
+    if n < 0 {
+        return -1;
+    }
+    // struct sysinfo: long uptime; unsigned long loads[3]; ... (112 bytes)
+    let mut si = [0u64; 16];
+    if unsafe { sysinfo(si.as_mut_ptr().cast()) } < 0 {
+        return -1;
+    }
+    let n = n.min(3) as usize;
+    for (i, &l) in si[1..1 + n].iter().enumerate() {
+        unsafe { *avg.add(i) = l as f64 / 65536.0 };
+    }
+    n as c_int
 }
 
 #[unsafe(no_mangle)]
@@ -2048,8 +2162,85 @@ pub unsafe extern "C" fn utimes(path: *const c_char, tv: *const [timeval; 2]) ->
     ret_int(unsafe { sys::utimensat(AT_FDCWD, path.cast(), p, 0) })
 }
 
-/// The path the kernel has for an open file descriptor.
-fn fd_path(fd: c_int, buf: &mut [u8]) -> SysResult<usize> {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lutimes(path: *const c_char, tv: *const [timeval; 2]) -> c_int {
+    let ts = (!tv.is_null()).then(|| unsafe { (*tv).each_ref().map(|t| sys::Timespec { sec: t.tv_sec, nsec: t.tv_usec * 1000 }) });
+    let p = ts.as_ref().map_or(core::ptr::null(), |t| t.as_ptr());
+    ret_int(unsafe { sys::utimensat(AT_FDCWD, path.cast(), p, sys::AT_SYMLINK_NOFOLLOW) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn utimensat(dirfd: c_int, path: *const c_char, times: *const sys::Timespec, flags: c_int) -> c_int {
+    ret_int(unsafe { sys::utimensat(dirfd, path.cast(), times, flags as u32) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mkdirat(dirfd: c_int, path: *const c_char, mode: c_uint) -> c_int {
+    ret_int(unsafe { sys::mkdirat(dirfd, path.cast(), mode) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mknod(path: *const c_char, mode: c_uint, dev: u64) -> c_int {
+    ret_int(unsafe { sys::mknodat(AT_FDCWD, path.cast(), mode, dev) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lchown(path: *const c_char, uid: uid_t, gid: gid_t) -> c_int {
+    ret_int(unsafe { sys::fchownat(AT_FDCWD, path.cast(), uid, gid, sys::AT_SYMLINK_NOFOLLOW) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chown(path: *const c_char, uid: uid_t, gid: gid_t) -> c_int {
+    ret_int(unsafe { sys::fchownat(AT_FDCWD, path.cast(), uid, gid, 0) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn fchown(fd: c_int, uid: uid_t, gid: gid_t) -> c_int {
+    ret_int(sys::fchown(fd, uid, gid))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fchownat(dirfd: c_int, path: *const c_char, uid: uid_t, gid: gid_t, flags: c_int) -> c_int {
+    ret_int(unsafe { sys::fchownat(dirfd, path.cast(), uid, gid, flags as u32) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn unlinkat(dirfd: c_int, path: *const c_char, flags: c_int) -> c_int {
+    ret_int(unsafe { sys::unlinkat(dirfd, path.cast(), flags as u32) })
+}
+
+/// As musl's. The `fchmodat` syscall has no flags; `AT_SYMLINK_NOFOLLOW`
+/// needs `fchmodat2` (Linux 6.6), and before it, the file opened with
+/// `O_PATH` and changed through `/proc/self/fd`, or `EOPNOTSUPP` for a
+/// symlink, whose mode Linux cannot change.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fchmodat(dirfd: c_int, path: *const c_char, mode: c_uint, flags: c_int) -> c_int {
+    if flags == 0 {
+        return ret_int(unsafe { sys::fchmodat(dirfd, path.cast(), mode) });
+    }
+    match unsafe { sys::fchmodat2(dirfd, path.cast(), mode, flags as u32) } {
+        Err(sys::ENOSYS) => {}
+        r => return ret_int(r),
+    }
+    if flags != sys::AT_SYMLINK_NOFOLLOW as c_int {
+        return ret_int(Err(sys::EINVAL));
+    }
+    let fd = match unsafe { sys::openat(dirfd, path.cast(), sys::O_PATH | sys::O_NOFOLLOW | sys::O_CLOEXEC, 0) } {
+        Ok(fd) => fd,
+        Err(e) => return ret_int(Err(e)),
+    };
+    let mut st = sys::Statx::default();
+    let r = match unsafe { sys::statx(fd, c"".as_ptr().cast(), sys::AT_EMPTY_PATH, sys::STATX_BASIC_STATS, &mut st) } {
+        Err(e) => Err(e),
+        Ok(_) if u32::from(st.mode) & sys::S_IFMT == sys::S_IFLNK => Err(sys::EOPNOTSUPP),
+        Ok(_) => unsafe { sys::fchmodat(AT_FDCWD, proc_fd(fd).as_ptr(), mode) },
+    };
+    let _ = sys::close(fd);
+    ret_int(r)
+}
+
+/// `/proc/self/fd/<fd>`, NUL-terminated.
+fn proc_fd(fd: c_int) -> [u8; 26] {
     let mut proc = *b"/proc/self/fd/\0\0\0\0\0\0\0\0\0\0\0\0";
     let mut n = 14;
     let mut digits = [0u8; 11];
@@ -2067,6 +2258,12 @@ fn fd_path(fd: c_int, buf: &mut [u8]) -> SysResult<usize> {
         proc[n] = d;
         n += 1;
     }
+    proc
+}
+
+/// The path the kernel has for an open file descriptor.
+fn fd_path(fd: c_int, buf: &mut [u8]) -> SysResult<usize> {
+    let proc = proc_fd(fd);
     let len = unsafe { sys::readlinkat(AT_FDCWD, proc.as_ptr(), buf.as_mut_ptr(), buf.len())? };
     if len == buf.len() {
         return Err(sys::ERANGE);
@@ -2177,6 +2374,13 @@ pub unsafe extern "C" fn dirfd(d: *mut DIR) -> c_int {
     unsafe { (*d).fd }
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rewinddir(d: *mut DIR) {
+    let d = unsafe { &mut *d };
+    let _ = sys::lseek(d.fd, 0, 0);
+    (d.pos, d.len) = (0, 0);
+}
+
 unsafe fn xattr(n: usize, path: *const c_char, name: *const c_char, v: *mut c_void, len: size_t) -> ssize_t {
     ret(unsafe { sys::syscall(n, [path as usize, name as usize, v as usize, len, 0, 0]) })
 }
@@ -2285,6 +2489,26 @@ pub unsafe extern "C" fn cfmakeraw(t: *mut termios) {
     // VMIN, VTIME
     t.c_cc[6] = 1;
     t.c_cc[5] = 0;
+}
+
+/// `CBAUD`: the baud rate bits of `c_cflag`.
+const CBAUD: u32 = 0o10017;
+
+/// As musl's: the speed (`B9600`, ...) goes in `c_cflag`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cfsetospeed(t: *mut termios, speed: u32) -> c_int {
+    if speed & !CBAUD != 0 {
+        return ret_int(Err(sys::EINVAL));
+    }
+    let t = unsafe { &mut *t };
+    t.c_cflag = (t.c_cflag & !CBAUD) | speed;
+    0
+}
+
+/// As musl's: a nonzero input speed is the output speed (Linux has one).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cfsetispeed(t: *mut termios, speed: u32) -> c_int {
+    if speed == 0 { 0 } else { unsafe { cfsetospeed(t, speed) } }
 }
 
 #[unsafe(no_mangle)]
@@ -2471,6 +2695,44 @@ pub extern "C" fn nl_langinfo(item: c_int) -> *mut c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn nl_langinfo_l(item: c_int, _l: *mut c_void) -> *mut c_char {
     nl_langinfo(item)
+}
+
+/// The C locale, for any category: by name (`C`, `POSIX`, `C.UTF-8`), or
+/// `""` (the environment's choice, which can only be this one).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn setlocale(category: c_int, locale: *const c_char) -> *mut c_char {
+    // LC_CTYPE (0) .. LC_ALL (6)
+    if !(0..=6).contains(&category) {
+        return core::ptr::null_mut();
+    }
+    if !locale.is_null() {
+        let name = unsafe { CStr::from_ptr(locale) }.to_bytes();
+        if !matches!(name, b"" | b"C" | b"POSIX" | b"C.UTF-8" | b"C.utf8") {
+            return core::ptr::null_mut();
+        }
+    }
+    c"C".as_ptr().cast_mut()
+}
+
+// ---- utmpx ----
+
+// As musl's: there is no login records database. `getutxent` finds no
+// entries, so `who` and `users` list nobody.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn setutxent() {}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn endutxent() {}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn getutxent() -> *mut c_void {
+    core::ptr::null_mut()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn utmpxname(_file: *const c_char) -> c_int {
+    ret_int(Err(sys::EOPNOTSUPP))
 }
 
 /// iconv between UTF-8 and itself (the C locale's codeset here): a copy.

@@ -20,7 +20,7 @@ Claude-Session: https://claude.ai/code/session_01LLGNtp1UxYCVKzoSmxmpts
  create mode 100644 library/std/src/sys/net/connection/socket/linux_none/dns.rs
 
 diff --git a/library/std/src/sys/net/connection/socket/linux_none.rs b/library/std/src/sys/net/connection/socket/linux_none.rs
-index 4e83afd..3d4e26c 100644
+index 856bc51..c9ef11e 100644
 --- a/library/std/src/sys/net/connection/socket/linux_none.rs
 +++ b/library/std/src/sys/net/connection/socket/linux_none.rs
 @@ -4,8 +4,8 @@
@@ -146,10 +146,10 @@ index 0000000..a1ae00d
 +    }
 +}
 diff --git a/library/std/src/sys/paths/unix.rs b/library/std/src/sys/paths/unix.rs
-index dabe06d..ef42b35 100644
+index 7faab3c..8a293d4 100644
 --- a/library/std/src/sys/paths/unix.rs
 +++ b/library/std/src/sys/paths/unix.rs
-@@ -465,11 +465,17 @@ pub fn home_dir() -> Option<PathBuf> {
+@@ -464,11 +464,17 @@ pub fn home_dir() -> Option<PathBuf> {
          target_os = "vita",
          target_os = "nuttx",
          all(target_vendor = "apple", not(target_os = "macos")),

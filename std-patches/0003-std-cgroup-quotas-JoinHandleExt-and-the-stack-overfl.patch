@@ -29,11 +29,11 @@ Subject: [PATCH] std: cgroup quotas, JoinHandleExt and the stack overflow
  create mode 100644 library/std/src/sys/thread/unix/cgroups.rs
 
 diff --git a/library/std/src/os/unix/thread.rs b/library/std/src/os/unix/thread.rs
-index 197051b..c19ccaf 100644
+index 0adeb46..f022b01 100644
 --- a/library/std/src/os/unix/thread.rs
 +++ b/library/std/src/os/unix/thread.rs
-@@ -6,9 +6,7 @@
- 
+@@ -7,9 +7,7 @@
+ use crate::macros::rustdoc_skip_body;
  #[allow(deprecated)]
  use crate::os::unix::raw::pthread_t;
 -#[cfg(not(linux_none))]
@@ -42,7 +42,7 @@ index 197051b..c19ccaf 100644
  use crate::thread::JoinHandle;
  
  #[stable(feature = "thread_extensions", since = "1.9.0")]
-@@ -31,8 +29,6 @@ pub trait JoinHandleExt {
+@@ -32,8 +30,6 @@ pub trait JoinHandleExt {
      fn into_pthread_t(self) -> RawPthread;
  }
  
@@ -185,7 +185,7 @@ index 0000000..c1a0c9a
 +    }
 +}
 diff --git a/library/std/src/sys/thread/linux_none.rs b/library/std/src/sys/thread/linux_none.rs
-index 52935a0..ead9dee 100644
+index cd75647..cddaafa 100644
 --- a/library/std/src/sys/thread/linux_none.rs
 +++ b/library/std/src/sys/thread/linux_none.rs
 @@ -10,6 +10,10 @@ use crate::thread::ThreadInit;
@@ -248,10 +248,10 @@ index 52935a0..ead9dee 100644
  
  pub fn current_os_id() -> Option<u64> {
 diff --git a/library/std/src/sys/thread/unix.rs b/library/std/src/sys/thread/unix.rs
-index b7908de..1c25538 100644
+index fdf6cb7..102f99c 100644
 --- a/library/std/src/sys/thread/unix.rs
 +++ b/library/std/src/sys/thread/unix.rs
-@@ -836,225 +836,7 @@ pub fn yield_now() {
+@@ -877,225 +877,7 @@ pub fn yield_now() {
  }
  
  #[cfg(any(target_os = "android", target_os = "linux"))]

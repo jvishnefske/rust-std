@@ -49,8 +49,13 @@ pub struct Thread {
 unsafe impl Send for Thread {}
 unsafe impl Sync for Thread {}
 
-const fn round_up(n: usize, to: usize) -> usize {
-    (n + to - 1) & !(to - 1)
+/// `n` rounded up to a multiple of `to` (a power of two), or `None` if that
+/// does not fit in a `usize`.
+const fn round_up(n: usize, to: usize) -> Option<usize> {
+    match n.checked_add(to - 1) {
+        Some(m) => Some(m & !(to - 1)),
+        None => None,
+    }
 }
 
 /// Start a thread running `entry(arg)` on a stack of at least `stack_size`
@@ -59,12 +64,21 @@ const fn round_up(n: usize, to: usize) -> usize {
 /// # Safety
 /// `entry` must be safe to call with `arg` on the new thread.
 pub unsafe fn spawn(stack_size: usize, entry: unsafe fn(*mut u8), arg: *mut u8) -> Result<Thread, i32> {
-    let stack_size = round_up(stack_size.max(MIN_STACK), PAGE_SIZE);
+    // A size that does not fit in the address space (`usize::MAX`, say) is
+    // ENOMEM, as mmap would report it, rather than an overflow.
+    let stack_size = round_up(stack_size.max(MIN_STACK), PAGE_SIZE).ok_or(sys::ENOMEM)?;
     let tls_len = tls::Layout::new(&tls::image()).reserve();
-    let top_len = round_up(tls_len + size_of::<Control>() + 64, PAGE_SIZE);
+    let top_len = tls_len
+        .checked_add(size_of::<Control>() + 64)
+        .and_then(|n| round_up(n, PAGE_SIZE))
+        .ok_or(sys::ENOMEM)?;
     let altstack = signal::thread_altstack_size();
-    let alt_len = if altstack > 0 { PAGE_SIZE + altstack } else { 0 };
-    let map_len = alt_len + PAGE_SIZE + stack_size + top_len;
+    let alt_len = if altstack > 0 { PAGE_SIZE.checked_add(altstack).ok_or(sys::ENOMEM)? } else { 0 };
+    let map_len = alt_len
+        .checked_add(PAGE_SIZE)
+        .and_then(|n| n.checked_add(stack_size))
+        .and_then(|n| n.checked_add(top_len))
+        .ok_or(sys::ENOMEM)?;
     let base = unsafe {
         sys::mmap(
             0,

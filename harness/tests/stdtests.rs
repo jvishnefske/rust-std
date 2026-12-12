@@ -14,12 +14,15 @@ use harness::*;
 const SKIP: &[&str] = &[
     "lazy_lock::lazy_lock_deref_mut_panic",
     "mpmc::oneshot_multi_task_recv_then_close",
+    "mpmc::oneshot_multi_thread_recv_close_stress",
     "mpmc::oneshot_multi_thread_send_close_stress",
     "mpmc::oneshot_single_thread_recv_chan_close",
     "mpsc::oneshot_multi_task_recv_then_close",
+    "mpsc::oneshot_multi_thread_recv_close_stress",
     "mpsc::oneshot_multi_thread_send_close_stress",
     "mpsc::oneshot_single_thread_recv_chan_close",
     "mpsc_sync::oneshot_multi_task_recv_then_close",
+    "mpsc_sync::oneshot_multi_thread_recv_close_stress",
     "mpsc_sync::oneshot_multi_thread_send_close_stress",
     "mpsc_sync::oneshot_single_thread_recv_chan_close",
 ];

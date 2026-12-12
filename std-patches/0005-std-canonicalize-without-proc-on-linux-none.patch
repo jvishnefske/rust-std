@@ -14,7 +14,7 @@ before a trailing slash or a following ..
  1 file changed, 104 insertions(+), 10 deletions(-)
 
 diff --git a/library/std/src/sys/fs/linux_none.rs b/library/std/src/sys/fs/linux_none.rs
-index 4c3ce39..86952dc 100644
+index 633e925..bc67bbe 100644
 --- a/library/std/src/sys/fs/linux_none.rs
 +++ b/library/std/src/sys/fs/linux_none.rs
 @@ -1,6 +1,6 @@
@@ -25,7 +25,7 @@ index 4c3ce39..86952dc 100644
  
  #![allow(nonstandard_style)]
  
-@@ -963,18 +963,112 @@ pub fn lstat(p: &CStr) -> io::Result<FileAttr> {
+@@ -1040,18 +1040,112 @@ pub fn lstat(p: &CStr) -> io::Result<FileAttr> {
      statx(sys::AT_FDCWD, p, sys::AT_SYMLINK_NOFOLLOW)
  }
  

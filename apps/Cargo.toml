@@ -6,6 +6,10 @@ resolver = "3"
 
 [profile.dev]
 panic = "abort"
+# Full debuginfo, as cargo's dev default was until late 2026 (it is now
+# line-tables-only, which has no linkage names, so a backtrace shows `main`
+# where it showed `backtrace::main`). The backtrace example checks the names.
+debug = true
 
 # memcpy, memset and memcmp come from compiler_builtins; unoptimized they
 # are byte loops, which made the fuzzer's `alloc` target ~10x slower. (cargo

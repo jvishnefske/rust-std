@@ -17,15 +17,20 @@ _Unwind_Backtrace under either strategy.
 backtrace-rs's gimli symbolizer gets a linux-none mmap (through
 linux_none_rt) and a native_libraries that reports the executable from
 the same program headers, in place of libc's mmap and dl_iterate_phdr.
+
+unwind/Cargo.toml drops qtee's `unwinding` dependency in this tree: the
+library workspace uses resolver 1, so qtee's `fde-static` feature would
+reach linux-none's build, and its fixed FDE finder needs `__etext` and
+`__eh_frame`, which linux-none's static link does not define.
 ---
  library/backtrace/src/symbolize/gimli.rs      |  8 +++-
  .../src/symbolize/gimli/libs_linux_none.rs    | 27 ++++++++++++
  .../src/symbolize/gimli/mmap_linux_none.rs    | 44 +++++++++++++++++++
  library/std/src/sys/pal/linux_none/mod.rs     | 18 ++++++++
- library/unwind/Cargo.toml                     |  5 +++
+ library/unwind/Cargo.toml                     | 12 ++++-
  library/unwind/src/libunwind.rs               |  4 +-
  library/unwind/src/types.rs                   |  4 +-
- 7 files changed, 106 insertions(+), 4 deletions(-)
+ 7 files changed, 111 insertions(+), 6 deletions(-)
  create mode 100644 library/backtrace/src/symbolize/gimli/libs_linux_none.rs
  create mode 100644 library/backtrace/src/symbolize/gimli/mmap_linux_none.rs
 
@@ -175,21 +180,28 @@ index 9876228..4d7cf0f 100644
      ON_BROKEN_PIPE_USED.load(Ordering::Relaxed)
  }
 diff --git a/library/unwind/Cargo.toml b/library/unwind/Cargo.toml
-index 628b9d5..f71ac31 100644
+index 8bf8a49..d475090 100644
 --- a/library/unwind/Cargo.toml
 +++ b/library/unwind/Cargo.toml
-@@ -19,6 +19,11 @@ libc = { version = "0.2.140", features = ['rustc-dep-of-std'], default-features
+@@ -19,8 +19,16 @@ libc = { version = "0.2.140", features = ['rustc-dep-of-std'], default-features
  [target.'cfg(target_os = "xous")'.dependencies]
  unwinding = { version = "0.2.7", features = ['rustc-dep-of-std', 'unwinder', 'fde-custom'], default-features = false }
  
+-[target.'cfg(target_os = "qtee")'.dependencies]
+-unwinding = { version = "0.2.7", features = ['rustc-dep-of-std', 'unwinder', 'fde-static'], default-features = false }
++# linux-none: dropped qtee's `unwinding` dependency. The library workspace uses
++# resolver 1, which unifies features across target-specific dependencies, so
++# qtee's `fde-static` would reach linux-none's build and its fixed FDE finder
++# needs `__etext`/`__eh_frame`, which linux-none's link does not define. This
++# patched tree only ever builds linux-none.
++
 +# linux-none: no libgcc_s/libunwind to link; std registers a finder for the
 +# executable's .eh_frame_hdr (sys/pal/linux_none)
 +[target.'cfg(all(target_os = "linux", target_env = ""))'.dependencies]
 +unwinding = { version = "0.2.7", features = ['rustc-dep-of-std', 'unwinder', 'fde-custom', 'dwarf-expr'], default-features = false }
-+
+ 
  [features]
  
- # Only applies for Linux and Fuchsia targets
 diff --git a/library/unwind/src/libunwind.rs b/library/unwind/src/libunwind.rs
 index 4dc3cb3..be8262d 100644
 --- a/library/unwind/src/libunwind.rs
@@ -206,24 +218,24 @@ index 4dc3cb3..be8262d 100644
      EhFrameFinder, FrameInfo, FrameInfoKind, set_custom_eh_frame_finder,
  };
 diff --git a/library/unwind/src/types.rs b/library/unwind/src/types.rs
-index d299d8e..5f222ce 100644
+index 8a5d495..ae65c0d 100644
 --- a/library/unwind/src/types.rs
 +++ b/library/unwind/src/types.rs
-@@ -22,6 +22,8 @@ pub type _Unwind_Word = *const u8;
- pub const unwinder_private_data_size: usize =
-     cfg_select! {
-         target_arch = "x86" => 5,
-+        // linux-none's unwinder (the unwinding crate) reserves libunwind's 6 words
-+        all(target_arch = "x86_64", target_os = "linux", target_env = "") => 6,
-         all(target_arch = "x86_64", not(any(target_os = "windows", target_os = "cygwin"))) => 2,
-         all(target_arch = "x86_64", any(target_os = "windows", target_os = "cygwin")) => 6,
-         all(target_arch = "arm", not(target_vendor = "apple")) => 20,
+@@ -21,6 +21,8 @@ pub type _Unwind_Word = *const u8;
+ 
+ pub const unwinder_private_data_size: usize = cfg_select! {
+     target_arch = "x86" => 5,
++    // linux-none's unwinder (the unwinding crate) reserves libunwind's 6 words
++    all(target_arch = "x86_64", target_os = "linux", target_env = "") => 6,
+     all(target_arch = "x86_64", not(any(target_os = "windows", target_os = "cygwin"))) => 2,
+     all(target_arch = "x86_64", any(target_os = "windows", target_os = "cygwin")) => 6,
+     all(target_arch = "arm", not(target_vendor = "apple")) => 20,
 @@ -56,7 +58,7 @@ pub struct _Unwind_Exception {
  }
  
  // Check the size of _Unwind_Exception against the source of truth when using the unwinding crate.
--#[cfg(target_os = "xous")]
-+#[cfg(any(target_os = "xous", all(target_os = "linux", target_env = "")))]
+-#[cfg(any(target_os = "xous", target_os = "qtee"))]
++#[cfg(any(target_os = "xous", target_os = "qtee", all(target_os = "linux", target_env = "")))]
  const _: () = {
      assert!(size_of::<unwinding::abi::UnwindException>() == size_of::<_Unwind_Exception>());
  };

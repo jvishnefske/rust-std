@@ -10,10 +10,10 @@ compiler-builtins leaves to it on other unix targets (exp, pow, sin, ...).
  1 file changed, 3 insertions(+), 2 deletions(-)
 
 diff --git a/library/compiler-builtins/compiler-builtins/src/math/mod.rs b/library/compiler-builtins/compiler-builtins/src/math/mod.rs
-index 3dfa386..1d7d1b9 100644
+index 93bcaa0..b7da3ab 100644
 --- a/library/compiler-builtins/compiler-builtins/src/math/mod.rs
 +++ b/library/compiler-builtins/compiler-builtins/src/math/mod.rs
-@@ -128,7 +128,8 @@ pub mod full_availability {
+@@ -137,7 +137,8 @@ pub mod full_availability {
  ///   - <https://github.com/rust-lang/rust/issues/114479>
  ///   - but exclude UEFI since it is a soft-float target
  ///     - <https://github.com/rust-lang/rust/issues/128533>
@@ -23,7 +23,7 @@ index 3dfa386..1d7d1b9 100644
  /// - wasm with known target_os
  #[cfg(not(any(
      all(
-@@ -136,7 +137,7 @@ pub mod full_availability {
+@@ -145,7 +146,7 @@ pub mod full_availability {
          not(target_feature = "sse2"),
          not(target_os = "uefi"),
      ),

@@ -25,7 +25,7 @@ linux-none) and makes linux_none_rt a workspace member.
  library/Cargo.toml                            |    4 +
  library/std/Cargo.toml                        |    3 +
  library/std/build.rs                          |    6 +
- library/std/src/os/fd/owned.rs                |   21 +-
+ library/std/src/os/fd/owned.rs                |   13 +-
  library/std/src/os/unix/io/mod.rs             |    3 +
  library/std/src/os/unix/net/addr.rs           |    4 +
  library/std/src/os/unix/net/datagram.rs       |    7 +-
@@ -40,14 +40,14 @@ linux-none) and makes linux_none_rt a workspace member.
  library/std/src/sys/exit.rs                   |    7 +
  library/std/src/sys/fd/linux_none.rs          |  215 +++
  library/std/src/sys/fd/mod.rs                 |    4 +
- library/std/src/sys/fs/linux_none.rs          | 1356 +++++++++++++++++
- library/std/src/sys/fs/mod.rs                 |    9 +
+ library/std/src/sys/fs/linux_none.rs          | 1447 +++++++++++++++++
+ library/std/src/sys/fs/mod.rs                 |    7 +
  library/std/src/sys/io/error/linux_none.rs    |   93 ++
  library/std/src/sys/io/error/mod.rs           |    4 +
  .../std/src/sys/io/is_terminal/linux_none.rs  |    9 +
  library/std/src/sys/io/kernel_copy/mod.rs     |    3 +
  library/std/src/sys/io/mod.rs                 |    4 +
- .../sys/net/connection/socket/linux_none.rs   |  642 ++++++++
+ .../sys/net/connection/socket/linux_none.rs   |  629 +++++++
  .../std/src/sys/net/connection/socket/mod.rs  |    4 +
  .../std/src/sys/net/hostname/linux_none.rs    |   12 +
  library/std/src/sys/net/hostname/mod.rs       |    4 +
@@ -57,16 +57,16 @@ linux-none) and makes linux_none_rt a workspace member.
  library/std/src/sys/pal/unix/time.rs          |   19 +-
  library/std/src/sys/paths/unix.rs             |   28 +-
  library/std/src/sys/pipe/unix.rs              |    4 +
- library/std/src/sys/process/unix/common.rs    |    8 +
- .../std/src/sys/process/unix/linux_none.rs    |  527 +++++++
+ library/std/src/sys/process/unix/common.rs    |   12 +
+ .../std/src/sys/process/unix/linux_none.rs    |  527 ++++++
  library/std/src/sys/process/unix/mod.rs       |   10 +-
  library/std/src/sys/random/linux_none.rs      |   34 +
  library/std/src/sys/random/mod.rs             |    4 +
  library/std/src/sys/sync/futex/mod.rs         |    3 +
- library/std/src/sys/thread/linux_none.rs      |  111 ++
+ library/std/src/sys/thread/linux_none.rs      |  110 ++
  library/std/src/sys/thread/mod.rs             |    4 +
  library/std/src/sys/thread_local/mod.rs       |   11 +
- 44 files changed, 3521 insertions(+), 13 deletions(-)
+ 44 files changed, 3593 insertions(+), 12 deletions(-)
  create mode 100644 library/std/src/sys/alloc/linux_none.rs
  create mode 100644 library/std/src/sys/env/linux_none.rs
  create mode 100644 library/std/src/sys/fd/linux_none.rs
@@ -101,7 +101,7 @@ index 788c990..1ccd7be 100644
 +# linux-none: std's libc, patched to give linux-none musl's types and constants
 +libc = { path = '../libc' }
 diff --git a/library/std/Cargo.toml b/library/std/Cargo.toml
-index 06c57c5..5c9bca9 100644
+index 6248f3c..98dba04 100644
 --- a/library/std/Cargo.toml
 +++ b/library/std/Cargo.toml
 @@ -70,6 +70,9 @@ fortanix-sgx-abi = { version = "0.6.1", features = [
@@ -132,38 +132,23 @@ index 98856b5..b9488c1 100644
          println!("cargo:rustc-cfg=netbsd10");
      }
 diff --git a/library/std/src/os/fd/owned.rs b/library/std/src/os/fd/owned.rs
-index 4ed5c43..c5144e5 100644
+index 50f3fda..5e5a24d 100644
 --- a/library/std/src/os/fd/owned.rs
 +++ b/library/std/src/os/fd/owned.rs
-@@ -107,7 +107,8 @@ impl BorrowedFd<'_> {
-         all(target_arch = "wasm32", not(target_os = "emscripten")),
-         target_os = "hermit",
-         target_os = "trusty",
--        target_os = "motor"
-+        target_os = "motor",
-+        linux_none
-     )))]
-     #[stable(feature = "io_safety", since = "1.63.0")]
-     pub fn try_clone_to_owned(&self) -> io::Result<OwnedFd> {
-@@ -141,6 +142,17 @@ impl BorrowedFd<'_> {
-         Err(io::Error::UNSUPPORTED_PLATFORM)
-     }
- 
-+    /// Creates a new `OwnedFd` instance that shares the same underlying file
-+    /// description as the existing `BorrowedFd` instance.
-+    #[cfg(linux_none)]
-+    #[stable(feature = "io_safety", since = "1.63.0")]
-+    pub fn try_clone_to_owned(&self) -> io::Result<OwnedFd> {
-+        use linux_none_rt::sys;
-+        // Avoid using file descriptors below 3 as they are used for stdio
-+        let fd = cvt(sys::fcntl(self.as_raw_fd(), sys::F_DUPFD_CLOEXEC, 3))?;
-+        Ok(unsafe { OwnedFd::from_raw_fd(fd as RawFd) })
-+    }
-+
-     /// Creates a new `OwnedFd` instance that shares the same underlying file
-     /// description as the existing `BorrowedFd` instance.
-     #[cfg(target_os = "motor")]
-@@ -212,13 +224,18 @@ impl Drop for OwnedFd {
+@@ -139,6 +139,12 @@ impl BorrowedFd<'_> {
+                     .map_err(crate::sys::map_motor_error)?;
+                 Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+             }
++            linux_none => {
++                use linux_none_rt::sys;
++                // Avoid using file descriptors below 3 as they are used for stdio
++                let fd = cvt(sys::fcntl(self.as_raw_fd(), sys::F_DUPFD_CLOEXEC, 3))?;
++                Ok(unsafe { OwnedFd::from_raw_fd(fd as RawFd) })
++            }
+             unix => {
+                 // We want to atomically duplicate this file descriptor and set the
+                 // CLOEXEC flag, and currently that's done via F_DUPFD_CLOEXEC. This
+@@ -224,13 +230,18 @@ impl Drop for OwnedFd {
              // not-POSIX-compliant implementation, the consequences could be really bad since we may
              // close the wrong FD. Helpful link to an epic discussion by POSIX workgroup that led to
              // the latest POSIX wording: http://austingroupbugs.net/view.php?id=529
@@ -184,10 +169,10 @@ index 4ed5c43..c5144e5 100644
              let _ = hermit_abi::close(self.fd.as_inner());
          }
 diff --git a/library/std/src/os/unix/io/mod.rs b/library/std/src/os/unix/io/mod.rs
-index 4afb8ff..1d589cf 100644
+index 7804c43..51cf4e0 100644
 --- a/library/std/src/os/unix/io/mod.rs
 +++ b/library/std/src/os/unix/io/mod.rs
-@@ -215,6 +215,9 @@ fn replace_stdio_fd(this: BorrowedFd<'_>, other: OwnedFd) -> io::Result<()> {
+@@ -217,6 +217,9 @@ fn replace_stdio_fd(this: BorrowedFd<'_>, other: OwnedFd) -> io::Result<()> {
              cvt(unsafe { libc::__wasilibc_fd_renumber(other.as_raw_fd(), this.as_raw_fd()) })
                  .map(|_| ())
          }
@@ -195,13 +180,13 @@ index 4afb8ff..1d589cf 100644
 +            cvt(linux_none_rt::sys::dup3(other.as_raw_fd(), this.as_raw_fd(), 0)).map(|_| ())
 +        }
          not(any(
-             all(target_arch = "wasm32", not(target_os = "emscripten")),
+             all(target_family = "wasm", not(target_os = "emscripten")),
              target_os = "hermit",
 diff --git a/library/std/src/os/unix/net/addr.rs b/library/std/src/os/unix/net/addr.rs
-index 3daddc2..1e61349 100644
+index f456795..1c548f1 100644
 --- a/library/std/src/os/unix/net/addr.rs
 +++ b/library/std/src/os/unix/net/addr.rs
-@@ -4,7 +4,11 @@ use crate::ffi::OsStr;
+@@ -5,7 +5,11 @@ use crate::macros::rustdoc_skip_body;
  use crate::os::net::linux_ext;
  use crate::os::unix::ffi::OsStrExt;
  use crate::path::Path;
@@ -214,11 +199,11 @@ index 3daddc2..1e61349 100644
  
  // FIXME(#43348): Make libc adapt #[doc(cfg(...))] so we don't need these fake definitions here?
 diff --git a/library/std/src/os/unix/net/datagram.rs b/library/std/src/os/unix/net/datagram.rs
-index e03ecd7..89abfc1 100644
+index 0aea511..2311b99 100644
 --- a/library/std/src/os/unix/net/datagram.rs
 +++ b/library/std/src/os/unix/net/datagram.rs
-@@ -23,7 +23,12 @@ use crate::net::Shutdown;
- use crate::os::unix::io::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
+@@ -26,7 +26,12 @@ use crate::os::unix::io::{
+ };
  use crate::path::Path;
  use crate::sys::net::Socket;
 -use crate::sys::{AsInner, FromInner, IntoInner, cvt};
@@ -232,11 +217,11 @@ index e03ecd7..89abfc1 100644
  use crate::{fmt, io};
  #[cfg(not(any(
 diff --git a/library/std/src/os/unix/net/listener.rs b/library/std/src/os/unix/net/listener.rs
-index b7f8d25..4e52aa5 100644
+index cc0bcdf..44f18c6 100644
 --- a/library/std/src/os/unix/net/listener.rs
 +++ b/library/std/src/os/unix/net/listener.rs
-@@ -2,7 +2,12 @@ use super::{SocketAddr, UnixStream, sockaddr_un};
- use crate::os::unix::io::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
+@@ -5,7 +5,12 @@ use crate::os::unix::io::{
+ };
  use crate::path::Path;
  use crate::sys::net::Socket;
 -use crate::sys::{AsInner, FromInner, IntoInner, cvt};
@@ -250,11 +235,11 @@ index b7f8d25..4e52aa5 100644
  
  /// A structure representing a Unix domain socket server.
 diff --git a/library/std/src/os/unix/net/stream.rs b/library/std/src/os/unix/net/stream.rs
-index 31a908d..084dfe4 100644
+index 3ad76f7..3113f5b 100644
 --- a/library/std/src/os/unix/net/stream.rs
 +++ b/library/std/src/os/unix/net/stream.rs
-@@ -43,7 +43,12 @@ use crate::net::Shutdown;
- use crate::os::unix::io::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
+@@ -46,7 +46,12 @@ use crate::os::unix::io::{
+ };
  use crate::path::Path;
  use crate::sys::net::Socket;
 -use crate::sys::{AsInner, FromInner, cvt};
@@ -283,11 +268,11 @@ index 36b67cb..7baa7d5 100644
      use super::UCred;
      use crate::io;
 diff --git a/library/std/src/os/unix/thread.rs b/library/std/src/os/unix/thread.rs
-index c19ccaf..197051b 100644
+index f022b01..0adeb46 100644
 --- a/library/std/src/os/unix/thread.rs
 +++ b/library/std/src/os/unix/thread.rs
-@@ -6,7 +6,9 @@
- 
+@@ -7,7 +7,9 @@
+ use crate::macros::rustdoc_skip_body;
  #[allow(deprecated)]
  use crate::os::unix::raw::pthread_t;
 +#[cfg(not(linux_none))]
@@ -296,7 +281,7 @@ index c19ccaf..197051b 100644
  use crate::thread::JoinHandle;
  
  #[stable(feature = "thread_extensions", since = "1.9.0")]
-@@ -29,6 +31,8 @@ pub trait JoinHandleExt {
+@@ -30,6 +32,8 @@ pub trait JoinHandleExt {
      fn into_pthread_t(self) -> RawPthread;
  }
  
@@ -496,7 +481,7 @@ index 8985651..3bd67b2 100644
          mod unix;
          pub use unix::*;
 diff --git a/library/std/src/sys/exit.rs b/library/std/src/sys/exit.rs
-index b9ebe2d..881c535 100644
+index 51f8f22..3d5249a 100644
 --- a/library/std/src/sys/exit.rs
 +++ b/library/std/src/sys/exit.rs
 @@ -55,6 +55,9 @@ cfg_select! {
@@ -758,10 +743,10 @@ index 02d61a6..5c62326 100644
          pub use unix::*;
 diff --git a/library/std/src/sys/fs/linux_none.rs b/library/std/src/sys/fs/linux_none.rs
 new file mode 100644
-index 0000000..4c3ce39
+index 0000000..633e925
 --- /dev/null
 +++ b/library/std/src/sys/fs/linux_none.rs
-@@ -0,0 +1,1356 @@
+@@ -0,0 +1,1447 @@
 +//! Files on linux-none: fs/unix.rs for Linux, on `linux_none_rt` syscalls.
 +//! Metadata comes from `statx`, directories are read with `getdents64`, and
 +//! `canonicalize` asks `/proc/self/fd` (as musl's `realpath` once did).
@@ -784,11 +769,12 @@ index 0000000..4c3ce39
 +use crate::path::{Path, PathBuf};
 +use crate::sync::Arc;
 +use crate::sys::fd::FileDesc;
-+pub use crate::sys::fs::common::exists;
 +use crate::sys::helpers::run_path_with_cstr;
 +use crate::sys::time::SystemTime;
 +use crate::sys::{AsInner, AsInnerMut, FromInner, IntoInner, cvt, cvt_r};
 +use crate::{fs, mem, ptr};
++
++pub use crate::os::unix::fs::dirs::{ExtraHomeDirs, ExtraMediaDirs};
 +
 +pub struct File(FileDesc);
 +
@@ -858,6 +844,15 @@ index 0000000..4c3ce39
 +    fn new(inner: InnerReadDir) -> Self {
 +        Self { inner: Arc::new(inner), buf: vec![0; 8192], pos: 0, len: 0, end_of_stream: false }
 +    }
++
++    pub fn dir(&self) -> io::Result<Dir> {
++        let mut options = OpenOptions::new();
++        options.read(true);
++        // The stream's own fd has a read position; open a new file description
++        // for the same directory instead of exposing it.
++        openat(self.inner.dirp.0.as_raw_fd(), c".", options.flags(libc::O_DIRECTORY)?, 0)
++            .map(Dir)
++    }
 +}
 +
 +fn debug_path_fd<'a, 'b>(
@@ -916,6 +911,8 @@ index 0000000..4c3ce39
 +    create_new: bool,
 +    // system-specific
 +    custom_flags: i32,
++    pub(super) nofollow: bool,
++    nonblocking: bool,
 +    mode: mode_t,
 +}
 +
@@ -1179,6 +1176,8 @@ index 0000000..4c3ce39
 +            create_new: false,
 +            // system-specific
 +            custom_flags: 0,
++            nofollow: false,
++            nonblocking: false,
 +            mode: 0o666,
 +        }
 +    }
@@ -1204,6 +1203,12 @@ index 0000000..4c3ce39
 +
 +    pub fn custom_flags(&mut self, flags: i32) {
 +        self.custom_flags = flags;
++    }
++    pub fn nofollow(&mut self, nofollow: bool) {
++        self.nofollow = nofollow;
++    }
++    pub fn nonblocking(&mut self, nonblocking: bool) {
++        self.nonblocking = nonblocking;
 +    }
 +    pub fn mode(&mut self, mode: u32) {
 +        self.mode = mode as mode_t;
@@ -1269,14 +1274,26 @@ index 0000000..4c3ce39
 +            | self.get_access_mode()?
 +            | self.get_creation_mode()?
 +            | (self.custom_flags as c_int & !libc::O_ACCMODE)
++            | if self.nofollow { libc::O_NOFOLLOW } else { 0 }
++            | if self.nonblocking { libc::O_NONBLOCK } else { 0 }
 +            | extra) as u32)
 +    }
 +}
 +
 +impl fmt::Debug for OpenOptions {
 +    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-+        let OpenOptions { read, write, append, truncate, create, create_new, custom_flags, mode } =
-+            self;
++        let OpenOptions {
++            read,
++            write,
++            append,
++            truncate,
++            create,
++            create_new,
++            custom_flags,
++            nofollow,
++            nonblocking,
++            mode,
++        } = self;
 +        f.debug_struct("OpenOptions")
 +            .field("read", read)
 +            .field("write", write)
@@ -1285,6 +1302,8 @@ index 0000000..4c3ce39
 +            .field("create", create)
 +            .field("create_new", create_new)
 +            .field("custom_flags", custom_flags)
++            .field("nofollow", nofollow)
++            .field("nonblocking", nonblocking)
 +            .field("mode", &Mode(*mode))
 +            .finish()
 +    }
@@ -1437,6 +1456,10 @@ index 0000000..4c3ce39
 +
 +    pub fn duplicate(&self) -> io::Result<File> {
 +        self.0.duplicate().map(File)
++    }
++
++    pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
++        self.0.set_nonblocking(nonblocking)
 +    }
 +
 +    pub fn set_permissions(&self, perm: FilePermissions) -> io::Result<()> {
@@ -1637,6 +1660,37 @@ index 0000000..4c3ce39
 +    .map(drop)
 +}
 +
++pub fn rename_noreplace(old: &CStr, new: &CStr) -> io::Result<()> {
++    let res = cvt(unsafe {
++        sys::renameat2(
++            sys::AT_FDCWD,
++            old.as_ptr().cast(),
++            sys::AT_FDCWD,
++            new.as_ptr().cast(),
++            libc::RENAME_NOREPLACE as u32,
++        )
++    });
++    match res {
++        Ok(_) => Ok(()),
++        Err(err) => match err.raw_os_error() {
++            // The kernel predates `renameat2`.
++            Some(libc::ENOSYS) => link_then_unlink(old, new),
++            // The filesystem does not support `RENAME_NOREPLACE`.
++            // `EINVAL` also covers misuse, so report it unchanged unless the fallback found `new`.
++            Some(libc::EINVAL) => match link_then_unlink(old, new) {
++                Err(fallback) if fallback.raw_os_error() != Some(libc::EEXIST) => Err(err),
++                res => res,
++            },
++            _ => Err(err),
++        },
++    }
++}
++
++fn link_then_unlink(old: &CStr, new: &CStr) -> io::Result<()> {
++    link(old, new)?;
++    unlink(old)
++}
++
 +pub fn set_perm(p: &CStr, perm: FilePermissions) -> io::Result<()> {
 +    cvt_r(|| unsafe { sys::fchmodat(sys::AT_FDCWD, p.as_ptr().cast(), perm.mode) }).map(drop)
 +}
@@ -1717,6 +1771,14 @@ index 0000000..4c3ce39
 +        sys::linkat(sys::AT_FDCWD, original.as_ptr().cast(), sys::AT_FDCWD, link.as_ptr().cast(), 0)
 +    })
 +    .map(drop)
++}
++
++pub fn exists(path: &CStr) -> io::Result<bool> {
++    match stat(path) {
++        Ok(_) => Ok(true),
++        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
++        Err(error) => Err(error),
++    }
 +}
 +
 +pub fn stat(p: &CStr) -> io::Result<FileAttr> {
@@ -2021,8 +2083,22 @@ index 0000000..4c3ce39
 +        .map(File)
 +    }
 +
-+    pub fn metadata(&self) -> io::Result<FileAttr> {
++    pub fn duplicate(&self) -> io::Result<Self> {
++        Ok(Self(self.0.try_clone()?))
++    }
++
++    pub fn self_metadata(&self) -> io::Result<FileAttr> {
 +        statx(self.0.as_raw_fd(), c"", sys::AT_EMPTY_PATH)
++    }
++
++    pub fn metadata(&self, path: &Path) -> io::Result<FileAttr> {
++        run_path_with_cstr(path, &|path| statx(self.0.as_raw_fd(), path, 0))
++    }
++
++    pub fn symlink_metadata(&self, path: &Path) -> io::Result<FileAttr> {
++        run_path_with_cstr(path, &|path| {
++            statx(self.0.as_raw_fd(), path, sys::AT_SYMLINK_NOFOLLOW)
++        })
 +    }
 +
 +    pub fn remove_file(&self, path: &Path) -> io::Result<()> {
@@ -2119,10 +2195,10 @@ index 0000000..4c3ce39
 +    }
 +}
 diff --git a/library/std/src/sys/fs/mod.rs b/library/std/src/sys/fs/mod.rs
-index b2666eb..e58db1e 100644
+index 4f8dcce..ed4fbef 100644
 --- a/library/std/src/sys/fs/mod.rs
 +++ b/library/std/src/sys/fs/mod.rs
-@@ -6,6 +6,15 @@ use crate::path::{Path, PathBuf};
+@@ -7,6 +7,13 @@ use crate::sys::path::with_native_path;
  pub mod common;
  
  cfg_select! {
@@ -2132,8 +2208,6 @@ index b2666eb..e58db1e 100644
 +        pub(super) use linux_none::CachedFileMetadata;
 +        pub(crate) use linux_none::debug_assert_fd_is_open;
 +        pub use linux_none::{chown, chroot, fchown, lchown, mkfifo};
-+
-+        use crate::sys::helpers::run_path_with_cstr as with_native_path;
 +    }
      any(target_family = "unix", target_os = "wasi") => {
          mod unix;
@@ -2294,10 +2368,10 @@ index b9c48e3..1fac971 100644
              pub use isatty::*;
 diff --git a/library/std/src/sys/net/connection/socket/linux_none.rs b/library/std/src/sys/net/connection/socket/linux_none.rs
 new file mode 100644
-index 0000000..4e83afd
+index 0000000..856bc51
 --- /dev/null
 +++ b/library/std/src/sys/net/connection/socket/linux_none.rs
-@@ -0,0 +1,642 @@
+@@ -0,0 +1,629 @@
 +//! Sockets on linux-none.
 +//!
 +//! The generic socket code (`socket/mod.rs`) and `os::unix::net` call the
@@ -2598,20 +2672,7 @@ index 0000000..4e83afd
 +        }
 +    }
 +
-+    pub fn connect_timeout(&self, addr: &SocketAddr, timeout: Duration) -> io::Result<()> {
-+        self.set_nonblocking(true)?;
-+        let r = unsafe {
-+            let (addr, len) = socket_addr_to_c(addr);
-+            cvt(netc::connect(self.as_raw_fd(), addr.as_ptr(), len))
-+        };
-+        self.set_nonblocking(false)?;
-+
-+        match r {
-+            Ok(_) => return Ok(()),
-+            Err(ref e) if e.raw_os_error() == Some(libc::EINPROGRESS) => {}
-+            Err(e) => return Err(e),
-+        }
-+
++    pub fn poll_connected(&self, timeout: Duration) -> io::Result<()> {
 +        let mut pollfd = libc::pollfd { fd: self.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
 +
 +        if timeout.as_secs() == 0 && timeout.subsec_nanos() == 0 {
@@ -2859,14 +2920,14 @@ index 0000000..4e83afd
 +        Ok(raw != 0)
 +    }
 +
-+    pub fn set_deferaccept(&self, accept: Duration) -> io::Result<()> {
-+        let val = cmp::min(accept.as_secs(), c_int::MAX as u64) as c_int;
++    pub fn set_defer_accept(&self, timeout: Duration) -> io::Result<()> {
++        let val = cmp::min(timeout.as_secs(), c_int::MAX as u64) as c_int;
 +        unsafe { setsockopt(self, libc::IPPROTO_TCP, libc::TCP_DEFER_ACCEPT, val) }
 +    }
 +
-+    pub fn deferaccept(&self) -> io::Result<Duration> {
++    pub fn defer_accept(&self) -> io::Result<Option<Duration>> {
 +        let raw: c_int = unsafe { getsockopt(self, libc::IPPROTO_TCP, libc::TCP_DEFER_ACCEPT)? };
-+        Ok(Duration::from_secs(raw as _))
++        Ok((raw != 0).then(|| Duration::from_secs(raw as u64)))
 +    }
 +
 +    pub fn set_passcred(&self, passcred: bool) -> io::Result<()> {
@@ -2941,7 +3002,7 @@ index 0000000..4e83afd
 +    }
 +}
 diff --git a/library/std/src/sys/net/connection/socket/mod.rs b/library/std/src/sys/net/connection/socket/mod.rs
-index 9defc24..2c34dbf 100644
+index 7fbd12e..01274ae 100644
 --- a/library/std/src/sys/net/connection/socket/mod.rs
 +++ b/library/std/src/sys/net/connection/socket/mod.rs
 @@ -23,6 +23,10 @@ cfg_select! {
@@ -3190,7 +3251,7 @@ index 88d9d42..c2cdabb 100644
          mod unix;
          pub use self::unix::*;
 diff --git a/library/std/src/sys/pal/unix/time.rs b/library/std/src/sys/pal/unix/time.rs
-index 9c4ba9f..7e8b61a 100644
+index 145fbb4..3c5c9ed 100644
 --- a/library/std/src/sys/pal/unix/time.rs
 +++ b/library/std/src/sys/pal/unix/time.rs
 @@ -73,7 +73,9 @@ impl Timespec {
@@ -3228,7 +3289,7 @@ index 9c4ba9f..7e8b61a 100644
  
      pub fn sub_timespec(&self, other: &Timespec) -> Result<Duration, Duration> {
 diff --git a/library/std/src/sys/paths/unix.rs b/library/std/src/sys/paths/unix.rs
-index e023451..dabe06d 100644
+index 756c5ec..7faab3c 100644
 --- a/library/std/src/sys/paths/unix.rs
 +++ b/library/std/src/sys/paths/unix.rs
 @@ -18,7 +18,24 @@ pub fn getcwd() -> io::Result<PathBuf> {
@@ -3271,7 +3332,7 @@ index e023451..dabe06d 100644
  pub fn chdir(p: &path::Path) -> io::Result<()> {
      let result = run_path_with_cstr(p, &|p| unsafe { Ok(libc::chdir(p.as_ptr())) })?;
      if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
-@@ -443,6 +465,7 @@ pub fn home_dir() -> Option<PathBuf> {
+@@ -442,6 +464,7 @@ pub fn home_dir() -> Option<PathBuf> {
          target_os = "vita",
          target_os = "nuttx",
          all(target_vendor = "apple", not(target_os = "macos")),
@@ -3279,7 +3340,7 @@ index e023451..dabe06d 100644
      ))]
      unsafe fn fallback() -> Option<OsString> {
          None
-@@ -457,6 +480,7 @@ pub fn home_dir() -> Option<PathBuf> {
+@@ -456,6 +479,7 @@ pub fn home_dir() -> Option<PathBuf> {
          target_os = "vita",
          target_os = "nuttx",
          all(target_vendor = "apple", not(target_os = "macos")),
@@ -3303,7 +3364,7 @@ index 86397ec..6243a89 100644
              target_os = "android",
              target_os = "dragonfly",
 diff --git a/library/std/src/sys/process/unix/common.rs b/library/std/src/sys/process/unix/common.rs
-index 4f281a4..68529d0 100644
+index 767c0a2..5ee8bbc 100644
 --- a/library/std/src/sys/process/unix/common.rs
 +++ b/library/std/src/sys/process/unix/common.rs
 @@ -655,7 +655,10 @@ pub fn read_output(
@@ -3317,7 +3378,7 @@ index 4f281a4..68529d0 100644
  
          if fds[0].revents != 0 && read(&out, stdout)? {
              err.set_nonblocking(false)?;
-@@ -688,10 +691,15 @@ pub fn read_output(
+@@ -688,26 +691,35 @@ pub fn read_output(
      }
  }
  
@@ -3330,9 +3391,29 @@ index 4f281a4..68529d0 100644
  pub fn getppid() -> u32 {
      unsafe { libc::getppid() as u32 }
  }
+ 
++#[cfg(not(linux_none))]
+ pub fn getuid() -> u32 {
+     unsafe { libc::getuid() as u32 }
+ }
+ 
++#[cfg(not(linux_none))]
+ pub fn geteuid() -> u32 {
+     unsafe { libc::geteuid() as u32 }
+ }
+ 
++#[cfg(not(linux_none))]
+ pub fn getgid() -> u32 {
+     unsafe { libc::getgid() as u32 }
+ }
+ 
++#[cfg(not(linux_none))]
+ pub fn getegid() -> u32 {
+     unsafe { libc::getegid() as u32 }
+ }
 +
 +#[cfg(linux_none)]
-+pub use linux_none_rt::sys::{getpid, getppid};
++pub use linux_none_rt::sys::{getegid, geteuid, getgid, getpid, getppid, getuid};
 diff --git a/library/std/src/sys/process/unix/linux_none.rs b/library/std/src/sys/process/unix/linux_none.rs
 new file mode 100644
 index 0000000..aace917
@@ -3867,7 +3948,7 @@ index 0000000..aace917
 +#[path = "unix/tests.rs"]
 +mod tests;
 diff --git a/library/std/src/sys/process/unix/mod.rs b/library/std/src/sys/process/unix/mod.rs
-index f561637..f1a934b 100644
+index 0384381..c5e85d3 100644
 --- a/library/std/src/sys/process/unix/mod.rs
 +++ b/library/std/src/sys/process/unix/mod.rs
 @@ -24,17 +24,23 @@ cfg_select! {
@@ -3937,7 +4018,7 @@ index 0000000..7f1d547
 +    (k1, k2)
 +}
 diff --git a/library/std/src/sys/random/mod.rs b/library/std/src/sys/random/mod.rs
-index bc3dd50..ce07af1 100644
+index 23f6ce8..be05168 100644
 --- a/library/std/src/sys/random/mod.rs
 +++ b/library/std/src/sys/random/mod.rs
 @@ -1,5 +1,9 @@
@@ -3964,10 +4045,10 @@ index 0edb46c..53ad4b7 100644
          target_os = "android",
 diff --git a/library/std/src/sys/thread/linux_none.rs b/library/std/src/sys/thread/linux_none.rs
 new file mode 100644
-index 0000000..52935a0
+index 0000000..cd75647
 --- /dev/null
 +++ b/library/std/src/sys/thread/linux_none.rs
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,110 @@
 +//! Threads on linux-none: `linux_none_rt::thread` (clone, a guard page, TLS
 +//! from the executable's `PT_TLS`). As on hermit, std is the only runtime, so
 +//! a thread runs its TLS destructors itself once its main function returns.
@@ -4056,12 +4137,11 @@ index 0000000..52935a0
 +}
 +
 +pub fn sleep_until(deadline: crate::time::Instant) {
-+    let timespec = deadline.into_inner().into_timespec();
-+    if timespec.tv_sec < 0 {
++    if deadline.secs < 0 {
 +        // a negative CLOCK_MONOTONIC time is in the past
 +        return;
 +    }
-+    let ts = sys::Timespec { sec: timespec.tv_sec, nsec: timespec.tv_nsec.as_inner() as i64 };
++    let ts = sys::Timespec { sec: deadline.secs, nsec: deadline.nanos.as_inner() as i64 };
 +    loop {
 +        let r = unsafe {
 +            sys::clock_nanosleep(sys::CLOCK_MONOTONIC, sys::TIMER_ABSTIME, &ts, crate::ptr::null_mut())
@@ -4080,7 +4160,7 @@ index 0000000..52935a0
 +    sys::sched_yield()
 +}
 diff --git a/library/std/src/sys/thread/mod.rs b/library/std/src/sys/thread/mod.rs
-index dfbfc2b..a1be7ec 100644
+index 0437198..658b6b4 100644
 --- a/library/std/src/sys/thread/mod.rs
 +++ b/library/std/src/sys/thread/mod.rs
 @@ -48,6 +48,10 @@ cfg_select! {
@@ -4095,7 +4175,7 @@ index dfbfc2b..a1be7ec 100644
          mod unix;
          #[cfg(not(any(
 diff --git a/library/std/src/sys/thread_local/mod.rs b/library/std/src/sys/thread_local/mod.rs
-index 809ef5c..ea6bd59 100644
+index 1c137e5..c7ba929 100644
 --- a/library/std/src/sys/thread_local/mod.rs
 +++ b/library/std/src/sys/thread_local/mod.rs
 @@ -70,6 +70,11 @@ cfg_select! {
@@ -4110,7 +4190,7 @@ index 809ef5c..ea6bd59 100644
          any(
              target_os = "linux",
              target_os = "android",
-@@ -126,6 +131,11 @@ pub(crate) mod guard {
+@@ -134,6 +139,11 @@ pub(crate) mod guard {
                  use crate::rt::thread_cleanup;
              }
          }
@@ -4122,7 +4202,7 @@ index 809ef5c..ea6bd59 100644
          any(target_os = "hermit", target_os = "xous") => {
              // `std` is the only runtime, so it just calls the destructor functions
              // itself when the time comes.
-@@ -150,6 +160,7 @@ pub(crate) mod guard {
+@@ -164,6 +174,7 @@ pub(crate) mod guard {
  /// with a pointer which we can get and set to store our data.
  pub(crate) mod key {
      cfg_select! {

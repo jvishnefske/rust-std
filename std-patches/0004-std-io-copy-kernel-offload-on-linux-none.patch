@@ -16,7 +16,7 @@ libc's functions, sys::weak::syscall! and the Result-based sys::cvt.
  create mode 100644 library/std/src/sys/io/kernel_copy/linux_none.rs
 
 diff --git a/library/std/src/sys/io/kernel_copy/linux.rs b/library/std/src/sys/io/kernel_copy/linux.rs
-index 433fabc..284d0f1 100644
+index 33121b6..e54140c 100644
 --- a/library/std/src/sys/io/kernel_copy/linux.rs
 +++ b/library/std/src/sys/io/kernel_copy/linux.rs
 @@ -42,7 +42,7 @@
@@ -42,7 +42,7 @@ index 433fabc..284d0f1 100644
  
  #[cfg(test)]
  mod tests;
-@@ -692,6 +696,7 @@ fn copy_regular_files(reader: RawFd, writer: RawFd, max_len: u64) -> CopyResult
+@@ -695,6 +699,7 @@ fn copy_regular_files(reader: RawFd, writer: RawFd, max_len: u64) -> CopyResult
          _ => true,
      };
  
@@ -50,7 +50,7 @@ index 433fabc..284d0f1 100644
      syscall!(
          fn copy_file_range(
              fd_in: libc::c_int,
-@@ -826,7 +831,7 @@ fn sendfile_splice(mode: SpliceMode, reader: RawFd, writer: RawFd, len: u64) ->
+@@ -829,7 +834,7 @@ fn sendfile_splice(mode: SpliceMode, reader: RawFd, writer: RawFd, len: u64) ->
          ) -> libc::ssize_t;
      );
  

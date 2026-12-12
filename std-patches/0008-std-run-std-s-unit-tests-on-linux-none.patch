@@ -25,7 +25,7 @@ link without libc on linux-none, and run the ones that were left out:
  6 files changed, 105 insertions(+)
 
 diff --git a/library/std/src/net/tests.rs b/library/std/src/net/tests.rs
-index 213c9a5..dc8d7c1 100644
+index f07a7f6..eeef83a 100644
 --- a/library/std/src/net/tests.rs
 +++ b/library/std/src/net/tests.rs
 @@ -52,6 +52,14 @@ pub struct ZeroedMmap {
@@ -54,10 +54,10 @@ index 213c9a5..dc8d7c1 100644
              libc::munmap(self.ptr, self.len);
          }
 diff --git a/library/std/src/os/unix/net/tests.rs b/library/std/src/os/unix/net/tests.rs
-index 9c3119e..b18a946 100644
+index d310aa8..eda9210 100644
 --- a/library/std/src/os/unix/net/tests.rs
 +++ b/library/std/src/os/unix/net/tests.rs
-@@ -726,6 +726,9 @@ fn test_send_vectored_fds_unix_stream() {
+@@ -747,6 +747,9 @@ fn test_send_vectored_fds_unix_stream() {
      if let AncillaryData::ScmRights(scm_rights) = ancillary_data_vec.pop().unwrap().unwrap() {
          let fd_vec = Vec::from_iter(scm_rights);
          assert_eq!(fd_vec.len(), 1);
@@ -67,7 +67,7 @@ index 9c3119e..b18a946 100644
          unsafe {
              libc::close(fd_vec[0]);
          }
-@@ -739,18 +742,29 @@ fn test_send_vectored_fds_unix_stream() {
+@@ -760,18 +763,29 @@ fn test_send_vectored_fds_unix_stream() {
  #[cfg_attr(target_os = "android", ignore)] // Android SELinux rules prevent creating Unix sockets
  #[cfg_attr(target_os = "cygwin", ignore)] // Cygwin recvmsg doesn't support Unix sockets
  fn test_send_vectored_with_ancillary_to_unix_datagram() {
@@ -97,7 +97,7 @@ index 9c3119e..b18a946 100644
      let dir = tmpdir();
      let path1 = dir.path().join("sock1");
      let path2 = dir.path().join("sock2");
-@@ -842,6 +856,9 @@ fn test_send_vectored_with_ancillary_unix_datagram() {
+@@ -863,6 +877,9 @@ fn test_send_vectored_with_ancillary_unix_datagram() {
      if let AncillaryData::ScmRights(scm_rights) = ancillary_data_vec.pop().unwrap().unwrap() {
          let fd_vec = Vec::from_iter(scm_rights);
          assert_eq!(fd_vec.len(), 1);
@@ -108,10 +108,11 @@ index 9c3119e..b18a946 100644
              libc::close(fd_vec[0]);
          }
 diff --git a/library/std/src/sys/process/unix/common/tests.rs b/library/std/src/sys/process/unix/common/tests.rs
-index eacb4d2..220b186 100644
+index 4a38684..eb9a1ef 100644
 --- a/library/std/src/sys/process/unix/common/tests.rs
 +++ b/library/std/src/sys/process/unix/common/tests.rs
-@@ -1,7 +1,68 @@
+@@ -2,8 +2,69 @@
+ 
  use super::*;
  use crate::ffi::OsStr;
 +#[cfg(not(linux_none))]
@@ -181,7 +182,7 @@ index eacb4d2..220b186 100644
  macro_rules! t {
      ($e:expr) => {
 diff --git a/library/std/src/sys/process/unix/linux_none.rs b/library/std/src/sys/process/unix/linux_none.rs
-index 8e0e7a7..0514609 100644
+index 5c17687..7fda4b0 100644
 --- a/library/std/src/sys/process/unix/linux_none.rs
 +++ b/library/std/src/sys/process/unix/linux_none.rs
 @@ -567,3 +567,7 @@ mod linux_child_ext {
@@ -193,10 +194,10 @@ index 8e0e7a7..0514609 100644
 +#[path = "pidfd/tests.rs"]
 +mod pidfd_tests;
 diff --git a/library/std/src/sys/process/unix/pidfd/tests.rs b/library/std/src/sys/process/unix/pidfd/tests.rs
-index 4cc2368..b16dc4c 100644
+index 97578ee..523c1c9 100644
 --- a/library/std/src/sys/process/unix/pidfd/tests.rs
 +++ b/library/std/src/sys/process/unix/pidfd/tests.rs
-@@ -20,7 +20,12 @@ fn test_command_pidfd() {
+@@ -22,7 +22,12 @@ fn test_command_pidfd() {
          assert!(child.pidfd().is_ok());
      }
      if let Ok(pidfd) = child.pidfd() {
@@ -210,7 +211,7 @@ index 4cc2368..b16dc4c 100644
      }
      assert!(child.id() > 0 && child.id() < -1i32 as u32);
 diff --git a/library/std/src/thread/tests.rs b/library/std/src/thread/tests.rs
-index e88ca92..49da9b0 100644
+index d710307..5f51399 100644
 --- a/library/std/src/thread/tests.rs
 +++ b/library/std/src/thread/tests.rs
 @@ -36,6 +36,7 @@ fn test_named_thread() {

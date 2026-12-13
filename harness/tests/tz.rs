@@ -105,3 +105,45 @@ fn tzif_chicago() {
     let l = tzif(&f, 4_118_000_000).unwrap();
     assert_eq!((l.offset, l.isdst, abbr(&l)), (-18000, true, "CDT"));
 }
+
+/// Fields out of range are rejected rather than overflowing: found by the
+/// `tz` fuzz target, where `XXX31` gave a 31-hour offset and a long run of
+/// digits overflowed the seconds.
+#[test]
+fn posix_fields_out_of_range() {
+    assert_eq!(posix(b"XXX31", 0), None);
+    assert_eq!(posix(b"XXX24:59:59", 0).map(|l| l.offset), Some(-89_999));
+    assert_eq!(posix(b"XXX5:60", 0), None);
+    assert_eq!(posix(b"XXX5:00:60", 0), None);
+    assert_eq!(posix(b"XXX99999999999999999", 0), None);
+    assert_eq!(posix(b"XXX5YYY4000000000000000", 0), None);
+    // rule days and times in their ranges only
+    assert_eq!(posix(b"EST5EDT,M13.2.0,M11.1.0", 0), None);
+    assert_eq!(posix(b"EST5EDT,M3.6.0,M11.1.0", 0), None);
+    assert_eq!(posix(b"EST5EDT,M3.2.7,M11.1.0", 0), None);
+    assert_eq!(posix(b"EST5EDT,J0,J365", 0), None);
+    assert_eq!(posix(b"EST5EDT,J1,J366", 0), None);
+    assert_eq!(posix(b"EST5EDT,0,366", 0), None);
+    assert_eq!(posix(b"EST5EDT,M3.2.0/168,M11.1.0", 0), None);
+    assert_eq!(posix(b"EST5EDT,M3.2.0/9223372036854775807,M11.1.0", 0), None);
+    // RFC 8536's extended rule times are still accepted
+    assert!(posix(b"EST5EDT,M3.2.0/-167,M11.1.0/167", 0).is_some());
+    assert!(posix(b"EST5EDT,0/0,365/25", 0).is_some());
+}
+
+/// Times at the ends of `i64` do not overflow: the rules' transitions are
+/// then out of range and the string gives no answer.
+#[test]
+fn posix_extreme_times() {
+    let us = b"EST5EDT,M3.2.0,M11.1.0";
+    let au = b"AEST-10AEDT,M10.1.0,M4.1.0/3";
+    // local time is before i64::MIN, or after i64::MAX
+    assert_eq!(posix(us, i64::MIN), None);
+    assert_eq!(posix(au, i64::MAX), None);
+    // in range, the year's rules still apply
+    assert!(posix(us, i64::MAX).is_some());
+    assert!(posix(au, i64::MIN + 86_400).is_some());
+    // without rules, the standard time applies at any time
+    assert_eq!(posix(b"UTC0", i64::MAX), Some(Local::UTC));
+    assert_eq!(posix(b"UTC0", i64::MIN), Some(Local::UTC));
+}

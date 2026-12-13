@@ -1,0 +1,4 @@
+nameserver 192.0.2.1
+nameserver fe80::1%2
+search example.com corp.example.
+options ndots:2 timeout:3 attempts:4

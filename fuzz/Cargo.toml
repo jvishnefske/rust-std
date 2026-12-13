@@ -1,0 +1,58 @@
+[package]
+name = "linux_none_rt-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "cargo-fuzz targets for the runtime's parsers (see README.md)"
+
+[package.metadata]
+cargo-fuzz = true
+
+# not part of the host workspace: built only by `cargo fuzz`
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+linux_none_rt = { path = "../rt" }
+
+[[bin]]
+name = "dns_config"
+path = "fuzz_targets/dns_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns_name"
+path = "fuzz_targets/dns_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns_reply"
+path = "fuzz_targets/dns_reply.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tz"
+path = "fuzz_targets/tz.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vdso"
+path = "fuzz_targets/vdso.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "passwd_dirent"
+path = "fuzz_targets/passwd_dirent.rs"
+test = false
+doc = false
+bench = false

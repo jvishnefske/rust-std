@@ -84,6 +84,12 @@ pub fn tzif(file: &[u8], t: i64) -> Option<Local> {
     }
 }
 
+/// The largest hour of an offset: POSIX allows 0 to 24.
+const MAX_OFFSET_HOURS: i64 = 24;
+/// The largest hour of a rule's time of day: RFC 8536 extends POSIX's 0 to
+/// 24 to -167 to 167.
+const MAX_RULE_HOURS: i64 = 167;
+
 /// A POSIX TZ string being parsed.
 struct Parser<'s>(&'s [u8]);
 
@@ -120,34 +126,41 @@ impl<'s> Parser<'s> {
         Some(n)
     }
 
-    /// `[+-]hh[:mm[:ss]]`, in seconds.
-    fn time(&mut self) -> Option<i64> {
+    /// A number from 0 to `max`.
+    fn num_upto(&mut self, max: i64) -> Option<i64> {
+        self.num().filter(|&n| n <= max)
+    }
+
+    /// `[+-]hh[:mm[:ss]]`, in seconds, with at most `max_hours` hours and
+    /// minutes and seconds below 60. (Out-of-range fields are rejected, so
+    /// the result always fits: no overflow from a long run of digits.)
+    fn time(&mut self, max_hours: i64) -> Option<i64> {
         let sign = if self.eat(b'-') { -1 } else { self.eat(b'+'); 1 };
-        let mut secs = self.num()? * 3600;
+        let mut secs = self.num_upto(max_hours)? * 3600;
         if self.eat(b':') {
-            secs += self.num()? * 60;
+            secs += self.num_upto(59)? * 60;
             if self.eat(b':') {
-                secs += self.num()?;
+                secs += self.num_upto(59)?;
             }
         }
         Some(sign * secs)
     }
 
-    /// A rule's day (`Jn`, `n` or `Mm.w.d`) and time of day, which is 2:00
-    /// unless given.
+    /// A rule's day (`Jn`, `n` or `Mm.w.d`, each field in its range) and
+    /// time of day, which is 2:00 unless given.
     fn rule(&mut self) -> Option<(Day, i64)> {
         let day = if self.eat(b'J') {
-            Day::Julian(self.num()?)
+            Day::Julian(self.num().filter(|n| (1..=365).contains(n))?)
         } else if self.eat(b'M') {
-            let m = self.num()?;
+            let m = self.num().filter(|m| (1..=12).contains(m))?;
             self.eat(b'.').then_some(())?;
-            let w = self.num()?;
+            let w = self.num().filter(|w| (1..=5).contains(w))?;
             self.eat(b'.').then_some(())?;
-            Day::Month(m, w, self.num()?)
+            Day::Month(m, w, self.num_upto(6)?)
         } else {
-            Day::Zero(self.num()?)
+            Day::Zero(self.num_upto(365)?)
         };
-        let time = if self.eat(b'/') { self.time()? } else { 7200 };
+        let time = if self.eat(b'/') { self.time(MAX_RULE_HOURS)? } else { 7200 };
         Some((day, time))
     }
 }
@@ -209,15 +222,17 @@ pub fn rule_day(y: i64, day: Day) -> i64 {
     }
 }
 
-/// The local time type of `t` under a POSIX TZ string.
+/// The local time type of `t` under a POSIX TZ string. None if the string
+/// is malformed (fields out of range included), or if `t` is so far from
+/// the epoch that the rules' transitions in its year are not representable.
 pub fn posix(tz: &[u8], t: i64) -> Option<Local> {
     let mut p = Parser(tz);
     let std_name = p.name()?;
     // TZ offsets are west of UTC
-    let std_off = -p.time()?;
+    let std_off = -p.time(MAX_OFFSET_HOURS)?;
     let std = Local::new(std_off as i32, false, std_name);
     let Some(dst_name) = p.name() else { return Some(std) };
-    let dst_off = if matches!(p.peek(), Some(b',') | None) { std_off + 3600 } else { -p.time()? };
+    let dst_off = if matches!(p.peek(), Some(b',') | None) { std_off + 3600 } else { -p.time(MAX_OFFSET_HOURS)? };
     let dst = Local::new(dst_off as i32, true, dst_name);
     // the US rules, when none are given
     let (start, end) = if p.eat(b',') {
@@ -227,10 +242,11 @@ pub fn posix(tz: &[u8], t: i64) -> Option<Local> {
     } else {
         ((Day::Month(3, 2, 0), 7200), (Day::Month(11, 1, 0), 7200))
     };
-    let (year, _, _) = civil_from_days((t + std_off).div_euclid(86400));
+    let (year, _, _) = civil_from_days(t.checked_add(std_off)?.div_euclid(86400));
     // the start is in standard time, the end in daylight time
-    let starts = rule_day(year, start.0) * 86400 + start.1 - std_off;
-    let ends = rule_day(year, end.0) * 86400 + end.1 - dst_off;
+    let at = |(day, time): (Day, i64), off: i64| rule_day(year, day).checked_mul(86400)?.checked_add(time - off);
+    let starts = at(start, std_off)?;
+    let ends = at(end, dst_off)?;
     let in_dst = if starts < ends { starts <= t && t < ends } else { t < ends || starts <= t };
     Some(if in_dst { dst } else { std })
 }

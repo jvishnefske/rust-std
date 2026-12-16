@@ -42,7 +42,7 @@ jobs:
       - name: Build and run the examples
         working-directory: apps
         run: |
-          export __CARGO_TESTS_ONLY_SRC_ROOT=$PWD/../target/linux-none/std-src/library
+          export __CARGO_TESTS_ONLY_SRC_ROOT=$(realpath ../target/linux-none/std-src/library)
           cargo build --locked -p examples -Zbuild-std=std,panic_abort 2>&1 | tee ../step.log
           for p in hello threads collections; do
             ./target/x86_64-unknown-linux-none/debug/$p 2>&1 | tee -a ../step.log

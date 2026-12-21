@@ -62,7 +62,7 @@ pub fn eh_frame_hdr() -> Option<usize> {
 
 #[cfg(kani)]
 mod proofs {
-    use super::*;
+    use super::{PT_GNU_EH_FRAME, PT_PHDR, Phdr, find_eh_frame_hdr, load_bias};
 
     fn any_phdr() -> Phdr {
         Phdr { p_type: kani::any(), p_vaddr: kani::any(), ..Default::default() }

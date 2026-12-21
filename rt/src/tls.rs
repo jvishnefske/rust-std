@@ -184,7 +184,7 @@ pub(crate) unsafe fn init_main_thread() {
 
 #[cfg(kani)]
 mod proofs {
-    use super::*;
+    use super::{Image, Layout, TCB_SIZE};
 
     /// The block fits in the area, does not overlap the TCB, and sits at the
     /// offset from the thread pointer that the linker assumed.

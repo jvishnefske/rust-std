@@ -298,6 +298,123 @@ fn float(out: &mut dyn Sink, s: &Spec, v: f64, conv: u8) {
     field(out, s, sign, 0, t.as_bytes(), true);
 }
 
+fn parse_length_mod(fmt: &[u8], i: &mut usize) -> u8 {
+    // length: 0 = int, 1 = char, 2 = short, 8 = 64-bit
+    let mut len = 0;
+    while let Some(&m) = fmt.get(*i) {
+        match m {
+            b'h' => len = if len == 2 { 1 } else { 2 },
+            b'l' | b'z' | b'j' | b't' | b'q' | b'L' => len = 8,
+            _ => break,
+        }
+        *i += 1;
+    }
+    len
+}
+
+fn parse_decimal(fmt: &[u8], i: &mut usize) -> usize {
+    let mut n = 0;
+    while let Some(&d) = fmt.get(*i).filter(|d| d.is_ascii_digit()) {
+        n = n * 10 + (d - b'0') as usize;
+        *i += 1;
+    }
+    n
+}
+
+unsafe fn parse_format_spec(fmt: &[u8], i: &mut usize, ap: &mut VaList) -> (Spec, u8, u8) {
+    let at = |idx: usize| fmt.get(idx).copied().unwrap_or(0);
+    let mut s = Spec::default();
+    loop {
+        match at(*i) {
+            b'-' => s.left = true,
+            b'+' => s.plus = true,
+            b' ' => s.space = true,
+            b'#' => s.alt = true,
+            b'0' => s.zero = true,
+            _ => break,
+        }
+        *i += 1;
+    }
+    if at(*i) == b'*' {
+        let w: c_int = unsafe { ap.next_arg() };
+        s.left |= w < 0;
+        s.width = w.unsigned_abs() as usize;
+        *i += 1;
+    } else {
+        s.width = parse_decimal(fmt, i);
+    }
+    if at(*i) == b'.' {
+        *i += 1;
+        if at(*i) == b'*' {
+            let p: c_int = unsafe { ap.next_arg() };
+            s.prec = (p >= 0).then_some(p as usize);
+            *i += 1;
+        } else {
+            s.prec = Some(parse_decimal(fmt, i));
+        }
+    }
+    let len = parse_length_mod(fmt, i);
+    let conv = at(*i);
+    *i += 1;
+    (s, len, conv)
+}
+
+unsafe fn format_conversion(out: &mut dyn Sink, conv: u8, len: u8, s: &Spec, ap: &mut VaList, raw: &[u8]) {
+    match conv {
+        b'd' | b'i' => {
+            let v: i64 = match len {
+                8 => unsafe { ap.next_arg::<i64>() },
+                1 => (unsafe { ap.next_arg::<c_int>() }) as i8 as i64,
+                2 => (unsafe { ap.next_arg::<c_int>() }) as i16 as i64,
+                _ => (unsafe { ap.next_arg::<c_int>() }) as i64,
+            };
+            integer(out, s, v.unsigned_abs(), v < 0, conv);
+        }
+        b'u' | b'o' | b'x' | b'X' => {
+            let v: u64 = match len {
+                8 => unsafe { ap.next_arg::<u64>() },
+                1 => (unsafe { ap.next_arg::<u32>() }) as u8 as u64,
+                2 => (unsafe { ap.next_arg::<u32>() }) as u16 as u64,
+                _ => (unsafe { ap.next_arg::<u32>() }) as u64,
+            };
+            integer(out, s, v, false, conv);
+        }
+        b'p' => {
+            let p = unsafe { ap.next_arg::<*const c_void>() } as u64;
+            if p == 0 {
+                field(out, s, b"", 0, b"(nil)", false);
+            } else {
+                integer(out, &Spec { prec: None, ..*s }, p, false, b'p');
+            }
+        }
+        b'c' => {
+            let c = unsafe { ap.next_arg::<c_int>() } as u8;
+            field(out, s, b"", 0, &[c], false);
+        }
+        b's' => {
+            let p = unsafe { ap.next_arg::<*const c_char>() };
+            let b: &[u8] = if p.is_null() {
+                b"(null)"
+            } else {
+                let n = unsafe { super::string::strnlen(p, s.prec.unwrap_or(usize::MAX)) };
+                unsafe { core::slice::from_raw_parts(p.cast(), n) }
+            };
+            field(out, s, b"", 0, b, false);
+        }
+        b'f' | b'F' | b'e' | b'E' | b'g' | b'G' => {
+            let v = unsafe { ap.next_arg::<f64>() };
+            float(out, s, v, conv);
+        }
+        b'n' => {
+            let p = unsafe { ap.next_arg::<*mut c_int>() };
+            unsafe { *p = out.count() as c_int };
+        }
+        b'%' => out.put(b"%"),
+        // an unknown conversion: printed as it is
+        _ => out.put(raw),
+    }
+}
+
 /// Format `fmt` with `ap` into `out`.
 unsafe fn format(out: &mut dyn Sink, fmt: *const c_char, mut ap: VaList) {
     let fmt = unsafe { CStr::from_ptr(fmt) }.to_bytes();
@@ -313,110 +430,8 @@ unsafe fn format(out: &mut dyn Sink, fmt: *const c_char, mut ap: VaList) {
         }
         let pct = i;
         i += 1;
-        let at = |i: usize| fmt.get(i).copied().unwrap_or(0);
-        let mut s = Spec::default();
-        loop {
-            match at(i) {
-                b'-' => s.left = true,
-                b'+' => s.plus = true,
-                b' ' => s.space = true,
-                b'#' => s.alt = true,
-                b'0' => s.zero = true,
-                _ => break,
-            }
-            i += 1;
-        }
-        if at(i) == b'*' {
-            let w: c_int = unsafe { ap.next_arg() };
-            s.left |= w < 0;
-            s.width = w.unsigned_abs() as usize;
-            i += 1;
-        } else {
-            while at(i).is_ascii_digit() {
-                s.width = s.width * 10 + (at(i) - b'0') as usize;
-                i += 1;
-            }
-        }
-        if at(i) == b'.' {
-            i += 1;
-            if at(i) == b'*' {
-                let p: c_int = unsafe { ap.next_arg() };
-                s.prec = (p >= 0).then_some(p as usize);
-                i += 1;
-            } else {
-                let mut p = 0;
-                while at(i).is_ascii_digit() {
-                    p = p * 10 + (at(i) - b'0') as usize;
-                    i += 1;
-                }
-                s.prec = Some(p);
-            }
-        }
-        // length: 0 = int, 1 = char, 2 = short, 8 = 64-bit
-        let mut len = 0;
-        loop {
-            match at(i) {
-                b'h' => len = if len == 2 { 1 } else { 2 },
-                b'l' | b'z' | b'j' | b't' | b'q' | b'L' => len = 8,
-                _ => break,
-            }
-            i += 1;
-        }
-        let conv = at(i);
-        i += 1;
-        match conv {
-            b'd' | b'i' => {
-                let v: i64 = match len {
-                    8 => unsafe { ap.next_arg::<i64>() },
-                    1 => (unsafe { ap.next_arg::<c_int>() }) as i8 as i64,
-                    2 => (unsafe { ap.next_arg::<c_int>() }) as i16 as i64,
-                    _ => (unsafe { ap.next_arg::<c_int>() }) as i64,
-                };
-                integer(out, &s, v.unsigned_abs(), v < 0, conv);
-            }
-            b'u' | b'o' | b'x' | b'X' => {
-                let v: u64 = match len {
-                    8 => unsafe { ap.next_arg::<u64>() },
-                    1 => (unsafe { ap.next_arg::<u32>() }) as u8 as u64,
-                    2 => (unsafe { ap.next_arg::<u32>() }) as u16 as u64,
-                    _ => (unsafe { ap.next_arg::<u32>() }) as u64,
-                };
-                integer(out, &s, v, false, conv);
-            }
-            b'p' => {
-                let p = unsafe { ap.next_arg::<*const c_void>() } as u64;
-                if p == 0 {
-                    field(out, &s, b"", 0, b"(nil)", false);
-                } else {
-                    integer(out, &Spec { prec: None, ..s }, p, false, b'p');
-                }
-            }
-            b'c' => {
-                let c = unsafe { ap.next_arg::<c_int>() } as u8;
-                field(out, &s, b"", 0, &[c], false);
-            }
-            b's' => {
-                let p = unsafe { ap.next_arg::<*const c_char>() };
-                let b: &[u8] = if p.is_null() {
-                    b"(null)"
-                } else {
-                    let n = unsafe { super::string::strnlen(p, s.prec.unwrap_or(usize::MAX)) };
-                    unsafe { core::slice::from_raw_parts(p.cast(), n) }
-                };
-                field(out, &s, b"", 0, b, false);
-            }
-            b'f' | b'F' | b'e' | b'E' | b'g' | b'G' => {
-                let v = unsafe { ap.next_arg::<f64>() };
-                float(out, &s, v, conv);
-            }
-            b'n' => {
-                let p = unsafe { ap.next_arg::<*mut c_int>() };
-                unsafe { *p = out.count() as c_int };
-            }
-            b'%' => out.put(b"%"),
-            // an unknown conversion: printed as it is
-            _ => out.put(&fmt[pct..i.min(fmt.len())]),
-        }
+        let (s, len, conv) = unsafe { parse_format_spec(fmt, &mut i, &mut ap) };
+        unsafe { format_conversion(out, conv, len, &s, &mut ap, &fmt[pct..i.min(fmt.len())]) };
     }
 }
 
@@ -493,6 +508,102 @@ pub unsafe extern "C" fn __assert_fail(expr: *const c_char, file: *const c_char,
 
 // ---- scanf ----
 
+fn is_scan_space(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+struct ScanSpec {
+    skip: bool,
+    width: usize,
+    len: u8,
+    conv: u8,
+}
+
+fn parse_scan_spec(fmt: &[u8], f: &mut usize) -> Option<ScanSpec> {
+    let skip = fmt.get(*f) == Some(&b'*');
+    if skip {
+        *f += 1;
+    }
+    let width = parse_decimal(fmt, f);
+    let len = parse_length_mod(fmt, f);
+    let &conv = fmt.get(*f)?;
+    *f += 1;
+    Some(ScanSpec { skip, width, len, conv })
+}
+
+unsafe fn scan_int(s: &[u8], i: &mut usize, spec: &ScanSpec, max: usize, ap: &mut VaList) -> Option<c_int> {
+    let base = match spec.conv {
+        b'x' | b'X' => 16,
+        b'o' => 8,
+        b'i' => 0,
+        _ => 10,
+    };
+    // the field, cut to its width, parsed as strtoull does
+    let mut field = [0u8; 72];
+    let n = (s.len() - *i).min(max).min(field.len() - 1);
+    field[..n].copy_from_slice(&s[*i..*i + n]);
+    let mut end = core::ptr::null_mut();
+    let v = unsafe { super::string::strtoull(field.as_ptr().cast(), &mut end, base) };
+    let used = end as usize - field.as_ptr() as usize;
+    if used == 0 {
+        return None;
+    }
+    *i += used;
+    if spec.skip {
+        return Some(0);
+    }
+    unsafe {
+        match spec.len {
+            8 => *ap.next_arg::<*mut u64>() = v,
+            1 => *ap.next_arg::<*mut u8>() = v as u8,
+            2 => *ap.next_arg::<*mut u16>() = v as u16,
+            _ => *ap.next_arg::<*mut u32>() = v as u32,
+        }
+    }
+    Some(1)
+}
+
+unsafe fn scan_conversion(s: &[u8], i: &mut usize, spec: &ScanSpec, ap: &mut VaList) -> Option<c_int> {
+    let max = if spec.width == 0 { usize::MAX } else { spec.width };
+    match spec.conv {
+        b'd' | b'i' | b'u' | b'x' | b'X' | b'o' => unsafe { scan_int(s, i, spec, max, ap) },
+        b's' => {
+            let start = *i;
+            while *i < s.len() && !is_scan_space(s[*i]) && *i - start < max {
+                *i += 1;
+            }
+            if spec.skip {
+                return Some(0);
+            }
+            let p = unsafe { ap.next_arg::<*mut u8>() };
+            unsafe {
+                core::ptr::copy_nonoverlapping(s[start..*i].as_ptr(), p, *i - start);
+                *p.add(*i - start) = 0;
+            }
+            Some(1)
+        }
+        b'c' => {
+            let n = if spec.width == 0 { 1 } else { spec.width };
+            if s.len() - *i < n {
+                return None;
+            }
+            if !spec.skip {
+                let p = unsafe { ap.next_arg::<*mut u8>() };
+                unsafe { core::ptr::copy_nonoverlapping(s[*i..].as_ptr(), p, n) };
+            }
+            *i += n;
+            Some(c_int::from(!spec.skip))
+        }
+        b'n' => {
+            if !spec.skip {
+                unsafe { *ap.next_arg::<*mut c_int>() = *i as c_int };
+            }
+            Some(0)
+        }
+        _ => None,
+    }
+}
+
 /// `sscanf`'s integer, string and character conversions (no floats, no
 /// scansets): the number of conversions stored, or -1 if the input ended
 /// before the first.
@@ -500,19 +611,18 @@ unsafe fn scan(input: *const c_char, fmt: *const c_char, mut ap: VaList) -> c_in
     let s = unsafe { CStr::from_ptr(input) }.to_bytes();
     let fmt = unsafe { CStr::from_ptr(fmt) }.to_bytes();
     let (mut i, mut f, mut stored) = (0, 0, 0);
-    let space = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r');
     while f < fmt.len() {
         let c = fmt[f];
-        if space(c) {
-            while i < s.len() && space(s[i]) {
+        if is_scan_space(c) {
+            while i < s.len() && is_scan_space(s[i]) {
                 i += 1;
             }
             f += 1;
             continue;
         }
         if c != b'%' || fmt.get(f + 1) == Some(&b'%') {
-            let c = if c == b'%' { f += 1; b'%' } else { c };
-            if s.get(i) != Some(&c) {
+            let literal = if c == b'%' { f += 1; b'%' } else { c };
+            if s.get(i) != Some(&literal) {
                 break;
             }
             i += 1;
@@ -520,100 +630,17 @@ unsafe fn scan(input: *const c_char, fmt: *const c_char, mut ap: VaList) -> c_in
             continue;
         }
         f += 1;
-        let skip = fmt.get(f) == Some(&b'*');
-        if skip {
-            f += 1;
-        }
-        let mut width = 0;
-        while let Some(d) = fmt.get(f).filter(|d| d.is_ascii_digit()) {
-            width = width * 10 + (d - b'0') as usize;
-            f += 1;
-        }
-        // 0 = int, 1 = char, 2 = short, 8 = 64-bit
-        let mut len = 0;
-        while let Some(&m) = fmt.get(f) {
-            match m {
-                b'h' => len = if len == 2 { 1 } else { 2 },
-                b'l' | b'z' | b'j' | b't' | b'q' | b'L' => len = 8,
-                _ => break,
-            }
-            f += 1;
-        }
-        let Some(&conv) = fmt.get(f) else { break };
-        f += 1;
-        if conv != b'c' && conv != b'n' {
-            while i < s.len() && space(s[i]) {
+        let Some(spec) = parse_scan_spec(fmt, &mut f) else { break };
+        if spec.conv != b'c' && spec.conv != b'n' {
+            while i < s.len() && is_scan_space(s[i]) {
                 i += 1;
             }
         }
-        if i >= s.len() && conv != b'n' {
+        if i >= s.len() && spec.conv != b'n' {
             return if stored == 0 { -1 } else { stored };
         }
-        let max = if width == 0 { usize::MAX } else { width };
-        match conv {
-            b'd' | b'i' | b'u' | b'x' | b'X' | b'o' => {
-                let base = match conv {
-                    b'x' | b'X' => 16,
-                    b'o' => 8,
-                    b'i' => 0,
-                    _ => 10,
-                };
-                // the field, cut to its width, parsed as strtoull does
-                let mut field = [0u8; 72];
-                let n = (s.len() - i).min(max).min(field.len() - 1);
-                field[..n].copy_from_slice(&s[i..i + n]);
-                let mut end = core::ptr::null_mut();
-                let v = unsafe { super::string::strtoull(field.as_ptr().cast(), &mut end, base) };
-                let used = end as usize - field.as_ptr() as usize;
-                if used == 0 {
-                    break;
-                }
-                i += used;
-                if !skip {
-                    unsafe {
-                        match len {
-                            8 => *ap.next_arg::<*mut u64>() = v,
-                            1 => *ap.next_arg::<*mut u8>() = v as u8,
-                            2 => *ap.next_arg::<*mut u16>() = v as u16,
-                            _ => *ap.next_arg::<*mut u32>() = v as u32,
-                        }
-                    }
-                    stored += 1;
-                }
-            }
-            b's' => {
-                let start = i;
-                while i < s.len() && !space(s[i]) && i - start < max {
-                    i += 1;
-                }
-                if !skip {
-                    let p = unsafe { ap.next_arg::<*mut u8>() };
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(s[start..i].as_ptr(), p, i - start);
-                        *p.add(i - start) = 0;
-                    }
-                    stored += 1;
-                }
-            }
-            b'c' => {
-                let n = if width == 0 { 1 } else { width };
-                if s.len() - i < n {
-                    break;
-                }
-                if !skip {
-                    let p = unsafe { ap.next_arg::<*mut u8>() };
-                    unsafe { core::ptr::copy_nonoverlapping(s[i..].as_ptr(), p, n) };
-                    stored += 1;
-                }
-                i += n;
-            }
-            b'n' => {
-                if !skip {
-                    unsafe { *ap.next_arg::<*mut c_int>() = i as c_int };
-                }
-            }
-            _ => break,
-        }
+        let Some(inc) = (unsafe { scan_conversion(s, &mut i, &spec, &mut ap) }) else { break };
+        stored += inc;
     }
     stored
 }

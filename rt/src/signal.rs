@@ -196,7 +196,7 @@ impl MapsParser {
 
 #[cfg(kani)]
 mod proofs {
-    use super::*;
+    use super::MapsParser;
 
     /// Any input is safe to feed (no overflow or panic), and a well-formed
     /// line prefix yields exactly its two addresses.

@@ -487,7 +487,7 @@ fn check_parallelism(e: &Env) {
         return;
     }
     let exe = e.dir.join("parallelism");
-    let mut cmd: Vec<&Path> = e.runner.iter().map(|r| r.as_path()).collect();
+    let mut cmd: Vec<&Path> = e.runner.iter().map(std::path::PathBuf::as_path).collect();
     cmd.push(&exe);
     let o = quota(&cmd).unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));

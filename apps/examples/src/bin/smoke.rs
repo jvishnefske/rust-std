@@ -33,7 +33,7 @@ fn main() {
                 let (m, cv) = &*pair;
                 *m.lock().unwrap() += 1;
                 cv.notify_all();
-                COUNT.with(|c| c.get())
+                COUNT.with(std::cell::Cell::get)
             }).unwrap()
         })
         .collect();

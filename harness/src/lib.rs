@@ -243,7 +243,7 @@ static BUILD: Mutex<()> = Mutex::new(());
 
 /// `cargo build <args>` for `arch`; returns the debug output directory.
 fn build(arch: Arch, panic: Panic, args: &[&str]) -> PathBuf {
-    let _g = BUILD.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let status = apps_cargo_with(arch, panic, &[&["build"], args].concat()).status().expect("failed to run cargo");
     assert!(status.success(), "cargo build {args:?} failed for {arch:?} ({panic:?})");
     apps().join(panic.target_dir()).join(arch.name()).join("debug")
@@ -267,7 +267,7 @@ pub fn seccomp_example(arch: Arch, name: &str, allowlist: &Path) -> PathBuf {
         h = (h ^ b as u64).wrapping_mul(0x100000001b3);
     }
     let dir = format!("target/seccomp/{h:016x}");
-    let _g = BUILD.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let status = apps_cargo_in(arch, Panic::Abort, &dir, &["build", "-p", "examples", "--bin", name])
         .env("LINUX_NONE_SECCOMP", allowlist)
         .status()

@@ -64,7 +64,7 @@ impl<'a> Iterator for Iter<'a> {
 
 #[cfg(kani)]
 mod proofs {
-    use super::*;
+    use super::{Iter, NAME};
 
     /// Any buffer parses without panicking, every name lies inside its own
     /// record, and the parser always makes progress.

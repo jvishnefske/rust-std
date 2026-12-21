@@ -258,7 +258,7 @@ fn bufread(u: &mut Un, out: &mut String) {
                 r.is_ok()
             }
             3 => {
-                let r2 = r.fill_buf().map(|b| b.to_vec());
+                let r2 = r.fill_buf().map(<[u8]>::to_vec);
                 let _ = writeln!(out, "fill_buf {}", res(&r2));
                 if let Ok(b) = &r2 {
                     let k = u.below(b.len() + 1);
@@ -420,7 +420,7 @@ fn cursor(u: &mut Un, out: &mut String) {
                 let _ = writeln!(out, "set_position {p}");
             }
             4 => {
-                let r = c.fill_buf().map(|b| b.to_vec());
+                let r = c.fill_buf().map(<[u8]>::to_vec);
                 let _ = writeln!(out, "fill_buf {}", res(&r));
             }
             5 => {

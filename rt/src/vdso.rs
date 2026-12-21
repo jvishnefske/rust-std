@@ -334,7 +334,7 @@ fn gnu_hash_of(name: &[u8]) -> u32 {
 
 #[cfg(kani)]
 mod proofs {
-    use super::*;
+    use super::{EHDR_SIZE, Tables, elf_hash_of, gnu_hash_of, image_size};
 
     // `lookup` is `Tables::parse`, then a hash chain walk calling
     // `Tables::matches` on each symbol. Each stage is proved on its own, for

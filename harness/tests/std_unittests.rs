@@ -84,7 +84,7 @@ fn run_each(arch: Arch, qemu: &Path, bin: &Path) {
         list(Some(qemu), bin, false).into_iter().filter(|t| !ignored.contains(t) && !skip.contains(&t.as_str())).collect();
     let next = Mutex::new(todo.iter());
     let failed = Mutex::new(Vec::new());
-    let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let workers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     std::thread::scope(|s| {
         for _ in 0..workers {
             s.spawn(|| {

@@ -292,7 +292,7 @@ unsafe impl GlobalAlloc for Allocator {
 
 #[cfg(kani)]
 mod proofs {
-    use super::*;
+    use super::{Layout, MAX_SHIFT, MIN_SHIFT, NCLASSES, PAGE_SIZE, cache_limit, class_of, round_up};
 
     /// Every layout either goes to mmap or gets a size class whose blocks are
     /// big enough and aligned enough (blocks of class `c` are aligned to

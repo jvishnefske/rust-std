@@ -687,7 +687,7 @@ pub const fn strerror(e: i32) -> &'static str {
 
 #[cfg(kani)]
 mod proofs {
-    use super::*;
+    use super::check;
 
     /// Raw syscall returns decode to `Err(errno)` exactly for -4095..=-1.
     #[kani::proof]

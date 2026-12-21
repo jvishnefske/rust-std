@@ -32,7 +32,7 @@ pub(crate) fn parse_uid(s: &[u8]) -> Option<u32> {
 
 #[cfg(kani)]
 mod proofs {
-    use super::*;
+    use super::{entry_home, parse_uid};
 
     /// Any entry parses without panicking, and the home directory found is
     /// a field of it: after the uid, with no `:` in it. (Splitting the file

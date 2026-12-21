@@ -118,7 +118,7 @@ static BUILD: Mutex<()> = Mutex::new(());
 /// Steps 1 and 2: build the unit test binary of std for `arch` and return
 /// its path.
 pub fn std_unittests_bin(arch: Arch) -> PathBuf {
-    let _g = BUILD.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     build_sysroot(arch);
     let cmd = library_cargo(arch, &["test", "-p", "std", "--lib", "-Zpanic-abort-tests", "--no-run"]);
     let lines = cargo_json(cmd, "building std's unit tests");

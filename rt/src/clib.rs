@@ -1754,7 +1754,7 @@ pub unsafe extern "C" fn getmntent_r(f: *mut FILE, ent: *mut mntent, buf: *mut c
     let f = unsafe { &mut *f };
     loop {
         let Some(line) = next_line(f) else { return core::ptr::null_mut() };
-        let mut fields = line.split(|b| b.is_ascii_whitespace()).filter(|s| !s.is_empty());
+        let mut fields = line.split(u8::is_ascii_whitespace).filter(|s| !s.is_empty());
         let Some(fsname) = fields.next() else { continue };
         if fsname.starts_with(b"#") {
             continue;

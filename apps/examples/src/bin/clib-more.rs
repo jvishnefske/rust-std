@@ -198,7 +198,7 @@ fn main() {
             -42 as c_int,
             c"ab".as_ptr(),
             255 as c_int,
-            3.14159f64,
+            std::f64::consts::PI,
             b'Z' as c_int,
             18446744073709551615u64,
             std::ptr::null::<c_char>(),

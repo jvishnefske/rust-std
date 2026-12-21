@@ -697,9 +697,7 @@ fn ask(ns: &SocketAddr, qname: &Name, qtypes: &[u16], timeout_ms: u32, random: &
         let p = &mut pending[i];
         *p = Pending { qtype, id, edns: true, query: [0; MAXQUERY], len: 0, done: false };
         p.len = build_query(&mut p.query, id, qname, qtype, true);
-        if unsafe { sys::sendto(fd.0, p.query.as_ptr(), p.len, sys::MSG_NOSIGNAL, core::ptr::null(), 0) }.is_err() {
-            return Err(Error::Again);
-        }
+        send_query(&fd, p)?;
     }
     let deadline = now_ms() + timeout_ms as u64;
     let mut n = 0;
@@ -709,34 +707,10 @@ fn ask(ns: &SocketAddr, qname: &Name, qtypes: &[u16], timeout_ms: u32, random: &
             // keep what one family gave if the other went unanswered
             return if n > 0 { Ok(n) } else { Err(Error::Again) };
         }
-        let mut from = [0u8; 28];
-        let mut fromlen = from.len() as u32;
-        let len = match unsafe { sys::recvfrom(fd.0, buf.as_mut_ptr(), buf.len(), 0, from.as_mut_ptr(), &mut fromlen) } {
-            Ok(len) => len,
-            Err(sys::EAGAIN | sys::EINTR) => continue,
-            Err(_) => return Err(Error::Again),
-        };
-        if !same_addr(&from, fromlen, ns) {
-            continue;
-        }
+        let Some(len) = recv_reply(&fd, ns, buf)? else { continue };
         let Some(p) = pending.iter_mut().find(|p| !p.done && be16(&buf[..len], 0) == Some(p.id)) else { continue };
-        if p.edns && is_formerr(&buf[..len], p.id) {
-            // a server without EDNS0 (RFC 6891 7): ask again without it
-            p.edns = false;
-            p.len = build_query(&mut p.query, p.id, qname, p.qtype, false);
-            if unsafe { sys::sendto(fd.0, p.query.as_ptr(), p.len, sys::MSG_NOSIGNAL, core::ptr::null(), 0) }.is_err() {
-                return Err(Error::Again);
-            }
-            continue;
-        }
-        let Some(mut reply) = check_reply(&buf[..len], p.id, qname, p.qtype) else { continue };
-        let mut len = len;
-        if reply.truncated {
-            len = ask_tcp(ns, &p.query[..p.len], deadline, buf)?;
-            reply = check_reply(&buf[..len], p.id, qname, p.qtype).ok_or(Error::Fail)?;
-        }
-        p.done = true;
-        match reply.rcode {
+        let Some((rcode, len)) = settle(ns, &fd, p, qname, buf, len, deadline)? else { continue };
+        match rcode {
             RCODE_NOERROR => parse_answers(&buf[..len], qname, p.qtype, out, &mut n).ok_or(Error::Fail)?,
             RCODE_NXDOMAIN => return Err(Error::NoName),
             // as with a timeout, what the other family gave still counts
@@ -745,6 +719,49 @@ fn ask(ns: &SocketAddr, qname: &Name, qtypes: &[u16], timeout_ms: u32, random: &
         }
     }
     if n == 0 && servfail { Err(Error::Again) } else { Ok(n) }
+}
+
+/// Sends the query of `p` on the connected socket `fd`.
+fn send_query(fd: &Fd, p: &Pending) -> Result<(), Error> {
+    match unsafe { sys::sendto(fd.0, p.query.as_ptr(), p.len, sys::MSG_NOSIGNAL, core::ptr::null(), 0) } {
+        Ok(_) => Ok(()),
+        Err(_) => Err(Error::Again),
+    }
+}
+
+/// Reads one datagram into `buf`: its length, or `None` when there is
+/// nothing to read (yet) or it did not come from `ns`.
+fn recv_reply(fd: &Fd, ns: &SocketAddr, buf: &mut [u8]) -> Result<Option<usize>, Error> {
+    let mut from = [0u8; 28];
+    let mut fromlen = from.len() as u32;
+    let len = match unsafe { sys::recvfrom(fd.0, buf.as_mut_ptr(), buf.len(), 0, from.as_mut_ptr(), &mut fromlen) } {
+        Ok(len) => len,
+        Err(sys::EAGAIN | sys::EINTR) => return Ok(None),
+        Err(_) => return Err(Error::Again),
+    };
+    Ok(same_addr(&from, fromlen, ns).then_some(len))
+}
+
+/// Checks the `len`-byte reply in `buf` against the query `p`, retrying
+/// without EDNS0 or over TCP where the server asks for it. `Some((rcode,
+/// len))` once `p` is answered (and marked done); `None` if the reply was
+/// to be ignored or `p` was asked again.
+fn settle(ns: &SocketAddr, fd: &Fd, p: &mut Pending, qname: &Name, buf: &mut [u8], len: usize, deadline: u64) -> Result<Option<(u8, usize)>, Error> {
+    if p.edns && is_formerr(&buf[..len], p.id) {
+        // a server without EDNS0 (RFC 6891 7): ask again without it
+        p.edns = false;
+        p.len = build_query(&mut p.query, p.id, qname, p.qtype, false);
+        send_query(fd, p)?;
+        return Ok(None);
+    }
+    let Some(mut reply) = check_reply(&buf[..len], p.id, qname, p.qtype) else { return Ok(None) };
+    let mut len = len;
+    if reply.truncated {
+        len = ask_tcp(ns, &p.query[..p.len], deadline, buf)?;
+        reply = check_reply(&buf[..len], p.id, qname, p.qtype).ok_or(Error::Fail)?;
+    }
+    p.done = true;
+    Ok(Some((reply.rcode, len)))
 }
 
 /// Sends `query` to `ns` over TCP and reads the reply into `buf`, by
@@ -809,7 +826,7 @@ fn read_exact(fd: &Fd, mut dst: &mut [u8], deadline: u64) -> Result<(), Error> {
 
 #[cfg(kani)]
 mod proofs {
-    use super::*;
+    use super::{MAXNAME, Name, read_name};
 
     /// Any message decodes without panicking (or looping: compression
     /// pointers may point anywhere), and a name read is well-formed wire

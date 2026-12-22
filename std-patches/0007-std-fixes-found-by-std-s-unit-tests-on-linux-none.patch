@@ -37,7 +37,7 @@ from std on linux-gnu.
  9 files changed, 71 insertions(+), 18 deletions(-)
 
 diff --git a/library/Cargo.lock b/library/Cargo.lock
-index b87e0d1..7f76d18 100644
+index 233da96..c56bd4d 100644
 --- a/library/Cargo.lock
 +++ b/library/Cargo.lock
 @@ -154,8 +154,13 @@ dependencies = [
@@ -168,7 +168,7 @@ index 6243a89..68a5a04 100644
          },
          any(
 diff --git a/library/std/src/sys/process/unix/linux_none.rs b/library/std/src/sys/process/unix/linux_none.rs
-index aace917..5c17687 100644
+index 7b50ec7..b6a995d 100644
 --- a/library/std/src/sys/process/unix/linux_none.rs
 +++ b/library/std/src/sys/process/unix/linux_none.rs
 @@ -279,7 +279,8 @@ impl PidFd {
@@ -190,7 +190,7 @@ index aace917..5c17687 100644
      }
  }
  
-@@ -454,18 +455,59 @@ impl From<c_int> for ExitStatus {
+@@ -459,18 +460,59 @@ impl From<c_int> for ExitStatus {
      }
  }
  

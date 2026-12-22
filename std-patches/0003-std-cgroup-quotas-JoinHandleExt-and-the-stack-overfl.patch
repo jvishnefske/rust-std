@@ -248,10 +248,10 @@ index cd75647..cddaafa 100644
  
  pub fn current_os_id() -> Option<u64> {
 diff --git a/library/std/src/sys/thread/unix.rs b/library/std/src/sys/thread/unix.rs
-index fdf6cb7..102f99c 100644
+index 7d5037d..79f4852 100644
 --- a/library/std/src/sys/thread/unix.rs
 +++ b/library/std/src/sys/thread/unix.rs
-@@ -877,225 +877,7 @@ pub fn yield_now() {
+@@ -878,225 +878,7 @@ pub fn yield_now() {
  }
  
  #[cfg(any(target_os = "android", target_os = "linux"))]

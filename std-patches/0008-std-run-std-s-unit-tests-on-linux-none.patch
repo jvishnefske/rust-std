@@ -182,10 +182,10 @@ index 4a38684..eb9a1ef 100644
  macro_rules! t {
      ($e:expr) => {
 diff --git a/library/std/src/sys/process/unix/linux_none.rs b/library/std/src/sys/process/unix/linux_none.rs
-index 5c17687..7fda4b0 100644
+index b6a995d..f364474 100644
 --- a/library/std/src/sys/process/unix/linux_none.rs
 +++ b/library/std/src/sys/process/unix/linux_none.rs
-@@ -567,3 +567,7 @@ mod linux_child_ext {
+@@ -572,3 +572,7 @@ mod linux_child_ext {
  #[cfg(test)]
  #[path = "unix/tests.rs"]
  mod tests;

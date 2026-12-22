@@ -461,6 +461,9 @@ pub fn setuid(uid: u32) -> SysResult {
 pub fn setgid(gid: u32) -> SysResult {
     unsafe { sc!(nr::SETGID, gid) }
 }
+pub unsafe fn getgroups(n: usize, groups: *mut u32) -> SysResult {
+    unsafe { sc!(nr::GETGROUPS, n, groups) }
+}
 pub unsafe fn setgroups(n: usize, groups: *const u32) -> SysResult {
     unsafe { sc!(nr::SETGROUPS, n, groups) }
 }

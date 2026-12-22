@@ -57,8 +57,8 @@ linux-none) and makes linux_none_rt a workspace member.
  library/std/src/sys/pal/unix/time.rs          |   19 +-
  library/std/src/sys/paths/unix.rs             |   28 +-
  library/std/src/sys/pipe/unix.rs              |    4 +
- library/std/src/sys/process/unix/common.rs    |   12 +
- .../std/src/sys/process/unix/linux_none.rs    |  527 ++++++
+ library/std/src/sys/process/unix/common.rs    |   33 +
+ .../std/src/sys/process/unix/linux_none.rs    |  532 ++++++
  library/std/src/sys/process/unix/mod.rs       |   10 +-
  library/std/src/sys/random/linux_none.rs      |   34 +
  library/std/src/sys/random/mod.rs             |    4 +
@@ -66,7 +66,7 @@ linux-none) and makes linux_none_rt a workspace member.
  library/std/src/sys/thread/linux_none.rs      |  110 ++
  library/std/src/sys/thread/mod.rs             |    4 +
  library/std/src/sys/thread_local/mod.rs       |   11 +
- 44 files changed, 3593 insertions(+), 12 deletions(-)
+ 44 files changed, 3619 insertions(+), 12 deletions(-)
  create mode 100644 library/std/src/sys/alloc/linux_none.rs
  create mode 100644 library/std/src/sys/env/linux_none.rs
  create mode 100644 library/std/src/sys/fd/linux_none.rs
@@ -101,7 +101,7 @@ index 788c990..1ccd7be 100644
 +# linux-none: std's libc, patched to give linux-none musl's types and constants
 +libc = { path = '../libc' }
 diff --git a/library/std/Cargo.toml b/library/std/Cargo.toml
-index 6248f3c..98dba04 100644
+index 7646ea5..f233e52 100644
 --- a/library/std/Cargo.toml
 +++ b/library/std/Cargo.toml
 @@ -70,6 +70,9 @@ fortanix-sgx-abi = { version = "0.6.1", features = [
@@ -169,7 +169,7 @@ index 50f3fda..5e5a24d 100644
              let _ = hermit_abi::close(self.fd.as_inner());
          }
 diff --git a/library/std/src/os/unix/io/mod.rs b/library/std/src/os/unix/io/mod.rs
-index 7804c43..51cf4e0 100644
+index 1dfb47b..50de0b4 100644
 --- a/library/std/src/os/unix/io/mod.rs
 +++ b/library/std/src/os/unix/io/mod.rs
 @@ -217,6 +217,9 @@ fn replace_stdio_fd(this: BorrowedFd<'_>, other: OwnedFd) -> io::Result<()> {
@@ -180,8 +180,8 @@ index 7804c43..51cf4e0 100644
 +            cvt(linux_none_rt::sys::dup3(other.as_raw_fd(), this.as_raw_fd(), 0)).map(|_| ())
 +        }
          not(any(
-             all(target_family = "wasm", not(target_os = "emscripten")),
-             target_os = "hermit",
+             all(
+                 target_family = "wasm",
 diff --git a/library/std/src/os/unix/net/addr.rs b/library/std/src/os/unix/net/addr.rs
 index f456795..1c548f1 100644
 --- a/library/std/src/os/unix/net/addr.rs
@@ -324,7 +324,7 @@ index 0000000..a9c491e
 +    unsafe { ALLOCATOR.realloc(ptr, layout, new_size) }
 +}
 diff --git a/library/std/src/sys/alloc/mod.rs b/library/std/src/sys/alloc/mod.rs
-index 66a2c3b..52e4138 100644
+index ce5f3b3..34ba7d8 100644
 --- a/library/std/src/sys/alloc/mod.rs
 +++ b/library/std/src/sys/alloc/mod.rs
 @@ -64,6 +64,10 @@ unsafe fn realloc_fallback(ptr: *mut u8, old_layout: Layout, new_size: usize) ->
@@ -335,9 +335,9 @@ index 66a2c3b..52e4138 100644
 +        mod linux_none;
 +        use linux_none as imp;
 +    }
-     any(target_family = "unix", target_os = "wasi", target_os = "teeos", target_os = "trusty") => {
-         mod unix;
-         use unix as imp;
+     any(
+         target_family = "unix",
+         target_os = "wasi",
 diff --git a/library/std/src/sys/env/linux_none.rs b/library/std/src/sys/env/linux_none.rs
 new file mode 100644
 index 0000000..1bbca62
@@ -466,10 +466,10 @@ index 0000000..1bbca62
 +    Ok(())
 +}
 diff --git a/library/std/src/sys/env/mod.rs b/library/std/src/sys/env/mod.rs
-index 8985651..3bd67b2 100644
+index b8b4a74..9ec6f36 100644
 --- a/library/std/src/sys/env/mod.rs
 +++ b/library/std/src/sys/env/mod.rs
-@@ -15,6 +15,10 @@
+@@ -16,6 +16,10 @@
  mod common;
  
  cfg_select! {
@@ -481,7 +481,7 @@ index 8985651..3bd67b2 100644
          mod unix;
          pub use unix::*;
 diff --git a/library/std/src/sys/exit.rs b/library/std/src/sys/exit.rs
-index 51f8f22..3d5249a 100644
+index 6b68ebe..6df5787 100644
 --- a/library/std/src/sys/exit.rs
 +++ b/library/std/src/sys/exit.rs
 @@ -55,6 +55,9 @@ cfg_select! {
@@ -727,7 +727,7 @@ index 0000000..8ad4635
 +    }
 +}
 diff --git a/library/std/src/sys/fd/mod.rs b/library/std/src/sys/fd/mod.rs
-index 02d61a6..5c62326 100644
+index b7346fe..384ef28 100644
 --- a/library/std/src/sys/fd/mod.rs
 +++ b/library/std/src/sys/fd/mod.rs
 @@ -3,6 +3,10 @@
@@ -738,7 +738,7 @@ index 02d61a6..5c62326 100644
 +        mod linux_none;
 +        pub use linux_none::*;
 +    }
-     any(target_family = "unix", target_os = "wasi") => {
+     any(target_family = "unix", target_os = "wasi", target_os = "web") => {
          mod unix;
          pub use unix::*;
 diff --git a/library/std/src/sys/fs/linux_none.rs b/library/std/src/sys/fs/linux_none.rs
@@ -2195,7 +2195,7 @@ index 0000000..633e925
 +    }
 +}
 diff --git a/library/std/src/sys/fs/mod.rs b/library/std/src/sys/fs/mod.rs
-index 4f8dcce..ed4fbef 100644
+index 9e9fa99..adba50c 100644
 --- a/library/std/src/sys/fs/mod.rs
 +++ b/library/std/src/sys/fs/mod.rs
 @@ -7,6 +7,13 @@ use crate::sys::path::with_native_path;
@@ -2209,7 +2209,7 @@ index 4f8dcce..ed4fbef 100644
 +        pub(crate) use linux_none::debug_assert_fd_is_open;
 +        pub use linux_none::{chown, chroot, fchown, lchown, mkfifo};
 +    }
-     any(target_family = "unix", target_os = "wasi") => {
+     any(target_family = "unix", target_os = "wasi", target_os = "web") => {
          mod unix;
          use unix as imp;
 diff --git a/library/std/src/sys/io/error/linux_none.rs b/library/std/src/sys/io/error/linux_none.rs
@@ -2312,7 +2312,7 @@ index 0000000..c9ebc79
 +    f.write_str(linux_none_rt::sys::strerror(errno))
 +}
 diff --git a/library/std/src/sys/io/error/mod.rs b/library/std/src/sys/io/error/mod.rs
-index a56030f..d287715 100644
+index f50da19..583d8e8 100644
 --- a/library/std/src/sys/io/error/mod.rs
 +++ b/library/std/src/sys/io/error/mod.rs
 @@ -1,4 +1,8 @@
@@ -2352,7 +2352,7 @@ index 6f4b130..2122f37 100644
          mod linux;
      }
 diff --git a/library/std/src/sys/io/mod.rs b/library/std/src/sys/io/mod.rs
-index b9c48e3..1fac971 100644
+index 636fed2..7f2e8b0 100644
 --- a/library/std/src/sys/io/mod.rs
 +++ b/library/std/src/sys/io/mod.rs
 @@ -4,6 +4,10 @@ mod error;
@@ -2363,7 +2363,7 @@ index b9c48e3..1fac971 100644
 +            mod linux_none;
 +            pub use linux_none::*;
 +        }
-         any(target_family = "unix", target_os = "wasi") => {
+         any(target_family = "unix", target_os = "wasi", target_os = "web") => {
              mod isatty;
              pub use isatty::*;
 diff --git a/library/std/src/sys/net/connection/socket/linux_none.rs b/library/std/src/sys/net/connection/socket/linux_none.rs
@@ -3002,7 +3002,7 @@ index 0000000..856bc51
 +    }
 +}
 diff --git a/library/std/src/sys/net/connection/socket/mod.rs b/library/std/src/sys/net/connection/socket/mod.rs
-index 7fbd12e..01274ae 100644
+index 4df7e6d..e8a3dac 100644
 --- a/library/std/src/sys/net/connection/socket/mod.rs
 +++ b/library/std/src/sys/net/connection/socket/mod.rs
 @@ -23,6 +23,10 @@ cfg_select! {
@@ -3013,7 +3013,7 @@ index 7fbd12e..01274ae 100644
 +        mod linux_none;
 +        pub use linux_none::*;
 +    }
-     any(target_family = "unix", target_os = "wasi") => {
+     any(target_family = "unix", target_os = "wasi", target_os = "web") => {
          mod unix;
          pub use unix::*;
 diff --git a/library/std/src/sys/net/hostname/linux_none.rs b/library/std/src/sys/net/hostname/linux_none.rs
@@ -3236,7 +3236,7 @@ index 0000000..7f7362b
 +    io::Error::UNSUPPORTED_PLATFORM
 +}
 diff --git a/library/std/src/sys/pal/mod.rs b/library/std/src/sys/pal/mod.rs
-index 88d9d42..c2cdabb 100644
+index 0b6e9cc..dfa2c14 100644
 --- a/library/std/src/sys/pal/mod.rs
 +++ b/library/std/src/sys/pal/mod.rs
 @@ -4,6 +4,10 @@
@@ -3364,7 +3364,7 @@ index 86397ec..6243a89 100644
              target_os = "android",
              target_os = "dragonfly",
 diff --git a/library/std/src/sys/process/unix/common.rs b/library/std/src/sys/process/unix/common.rs
-index 767c0a2..5ee8bbc 100644
+index 42d2c69..6a14950 100644
 --- a/library/std/src/sys/process/unix/common.rs
 +++ b/library/std/src/sys/process/unix/common.rs
 @@ -655,7 +655,10 @@ pub fn read_output(
@@ -3378,7 +3378,7 @@ index 767c0a2..5ee8bbc 100644
  
          if fds[0].revents != 0 && read(&out, stdout)? {
              err.set_nonblocking(false)?;
-@@ -688,26 +691,35 @@ pub fn read_output(
+@@ -688,30 +691,37 @@ pub fn read_output(
      }
  }
  
@@ -3411,15 +3411,44 @@ index 767c0a2..5ee8bbc 100644
  pub fn getegid() -> u32 {
      unsafe { libc::getegid() as u32 }
  }
+ 
++#[cfg(not(linux_none))]
+ pub fn getgroups() -> io::Result<Vec<u32>> {
+     loop {
+         let size = cvt(unsafe { libc::getgroups(0, crate::ptr::null_mut()) })?;
+@@ -730,3 +740,26 @@ pub fn getgroups() -> io::Result<Vec<u32>> {
+         }
+     }
+ }
++
++#[cfg(linux_none)]
++pub fn getgroups() -> io::Result<Vec<u32>> {
++    loop {
++        let size = cvt(unsafe { linux_none_rt::sys::getgroups(0, crate::ptr::null_mut()) })?;
++        if size == 0 {
++            return Ok(Vec::new());
++        }
++
++        let mut groups = vec![0; size];
++        match cvt(unsafe { linux_none_rt::sys::getgroups(size, groups.as_mut_ptr()) }) {
++            Ok(count) => {
++                groups.truncate(count);
++                return Ok(groups);
++            }
++            Err(e) if e.raw_os_error() == Some(libc::EINVAL) => continue,
++            Err(e) => return Err(e),
++        }
++    }
++}
 +
 +#[cfg(linux_none)]
 +pub use linux_none_rt::sys::{getegid, geteuid, getgid, getpid, getppid, getuid};
 diff --git a/library/std/src/sys/process/unix/linux_none.rs b/library/std/src/sys/process/unix/linux_none.rs
 new file mode 100644
-index 0000000..aace917
+index 0000000..7b50ec7
 --- /dev/null
 +++ b/library/std/src/sys/process/unix/linux_none.rs
-@@ -0,0 +1,527 @@
+@@ -0,0 +1,532 @@
 +//! Spawning and waiting on linux-none: `linux_none_rt::process` starts the
 +//! child (`clone` + `execve`, searching `PATH` like `execvp`); `ExitStatus`
 +//! and the rest follow unix.rs.
@@ -3848,6 +3877,11 @@ index 0000000..aace917
 +        self.exited().then(|| libc::WEXITSTATUS(self.0))
 +    }
 +
++    pub fn exit_code(self) -> Option<ExitCode> {
++        // The code is always at most 8 bits on Unix.
++        self.code().map(|c| ExitCode::from(c as u8))
++    }
++
 +    pub fn signal(&self) -> Option<i32> {
 +        libc::WIFSIGNALED(self.0).then(|| libc::WTERMSIG(self.0))
 +    }
@@ -3948,7 +3982,7 @@ index 0000000..aace917
 +#[path = "unix/tests.rs"]
 +mod tests;
 diff --git a/library/std/src/sys/process/unix/mod.rs b/library/std/src/sys/process/unix/mod.rs
-index 0384381..c5e85d3 100644
+index dd28bdc..05bac70 100644
 --- a/library/std/src/sys/process/unix/mod.rs
 +++ b/library/std/src/sys/process/unix/mod.rs
 @@ -24,17 +24,23 @@ cfg_select! {
@@ -4018,7 +4052,7 @@ index 0000000..7f1d547
 +    (k1, k2)
 +}
 diff --git a/library/std/src/sys/random/mod.rs b/library/std/src/sys/random/mod.rs
-index 23f6ce8..be05168 100644
+index 00df698..a5f7739 100644
 --- a/library/std/src/sys/random/mod.rs
 +++ b/library/std/src/sys/random/mod.rs
 @@ -1,5 +1,9 @@

@@ -72,6 +72,7 @@ pub mod nr {
     pub const PWRITEV: usize = 296;
     pub const SETUID: usize = 105;
     pub const SETGID: usize = 106;
+    pub const GETGROUPS: usize = 115;
     pub const SETGROUPS: usize = 116;
     pub const SETPGID: usize = 109;
     pub const SETSID: usize = 112;

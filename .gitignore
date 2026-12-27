@@ -3,3 +3,4 @@ target/
 *.core
 /result*
 /nix/*/result
+lcov.info

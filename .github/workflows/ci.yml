@@ -103,7 +103,10 @@ jobs:
           rustup component add llvm-tools-preview
       - uses: taiki-e/install-action@dd6a4e8c5a973dd00c4f8f778734cdb021383565 # cargo-llvm-cov
       - name: Host-side tests with coverage
-        run: cargo llvm-cov -p harness --test vdso --test dns --test tz --lcov --output-path lcov.info
+        run: |
+          cargo llvm-cov --no-report -p harness --test vdso --test dns --test tz
+          cargo llvm-cov --no-report -p xtask
+          cargo llvm-cov report --lcov --output-path lcov.info
       # harness/src includes apps/fuzzee/ops.rs through a relative #[path],
       # so the report names it with a `..`; write every path canonically so
       # SonarCloud can match each one to its file.

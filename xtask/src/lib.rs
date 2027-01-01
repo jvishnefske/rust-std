@@ -338,3 +338,108 @@ pub fn export_patches() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh, empty directory for one test.
+    fn scratch(name: &str) -> PathBuf {
+        let d = env::temp_dir().join(format!("xtask-test-{}-{name}", std::process::id()));
+        if d.exists() {
+            fs::remove_dir_all(&d).unwrap();
+        }
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn libc_dir_reads_the_version_from_the_lock_file() {
+        let lib = scratch("libc-dir");
+        fs::write(
+            lib.join("Cargo.lock"),
+            "[[package]]\nname = \"cc\"\nversion = \"1.0.0\"\n\n\
+             [[package]]\nname = \"libc\"\nversion = \"0.2.178\"\nsource = \"registry\"\n",
+        )
+        .unwrap();
+        let err = libc_dir(&lib).unwrap_err().to_string();
+        assert!(err.ends_with("vendor/libc-0.2.178 is missing"), "{err}");
+        fs::create_dir_all(lib.join("vendor/libc-0.2.178")).unwrap();
+        assert_eq!(libc_dir(&lib).unwrap(), lib.join("vendor/libc-0.2.178"));
+
+        fs::write(lib.join("Cargo.lock"), "[[package]]\nname = \"cc\"\nversion = \"1.0.0\"\n").unwrap();
+        assert_eq!(libc_dir(&lib).unwrap_err().to_string(), "libc not found in library/Cargo.lock");
+        fs::remove_dir_all(&lib).unwrap();
+    }
+
+    #[test]
+    fn libc_as_musl_selects_musl_and_links_nothing_on_linux_none() {
+        let dir = scratch("libc-as-musl");
+        fs::create_dir_all(dir.join("src/unix/linux_like")).unwrap();
+        fs::write(
+            dir.join("src/unix/mod.rs"),
+            "cfg_if! {\n    if #[cfg(target_env = \"musl\")] {\n        #[link(name = \"c\")]\n        extern {}\n    }\n}\n",
+        )
+        .unwrap();
+        fs::write(dir.join("src/unix/linux_like/x.rs"), "#[cfg(target_env = \"musl\")]\npub const A: i32 = 1;\n").unwrap();
+        fs::write(dir.join("src/unix/notes.txt"), "target_env = \"musl\"").unwrap();
+        libc_as_musl(&dir).unwrap();
+
+        let musl = "any(target_env = \"musl\", all(target_os = \"linux\", target_env = \"\"))";
+        let x = fs::read_to_string(dir.join("src/unix/linux_like/x.rs")).unwrap();
+        assert_eq!(x, format!("#[cfg({musl})]\npub const A: i32 = 1;\n"));
+        let m = fs::read_to_string(dir.join("src/unix/mod.rs")).unwrap();
+        assert!(
+            m.starts_with(
+                "cfg_if! {\n    if #[cfg(all(target_os = \"linux\", target_env = \"\"))] {\n        \
+                 // linux-none: no libc to link\n    } else if #[cfg("
+            ),
+            "{m}"
+        );
+        assert!(m.contains(musl), "{m}");
+        // only .rs files are rewritten
+        assert_eq!(fs::read_to_string(dir.join("src/unix/notes.txt")).unwrap(), "target_env = \"musl\"");
+
+        // a libc without the linking `cfg_if!` is an error, not a silent no-op
+        fs::write(dir.join("src/unix/mod.rs"), "pub mod linux_like;\n").unwrap();
+        let err = libc_as_musl(&dir).unwrap_err().to_string();
+        assert!(err.starts_with("libc fixup: the libc link `cfg_if!` not found in "), "{err}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn copy_tree_copies_or_links_and_skips_the_toolchain_sources() {
+        let from = scratch("copy-from");
+        fs::create_dir_all(from.join("bin")).unwrap();
+        fs::create_dir_all(from.join("lib/rustlib/src/rust")).unwrap();
+        fs::write(from.join("bin/rustc"), "rustc").unwrap();
+        fs::write(from.join("lib/rustlib/src/rust/lib.rs"), "src").unwrap();
+        fs::set_permissions(from.join("bin/rustc"), fs::Permissions::from_mode(0o444)).unwrap();
+        std::os::unix::fs::symlink("rustc", from.join("bin/rustc-alias")).unwrap();
+
+        let linked = scratch("copy-linked");
+        copy_tree(&from, &linked, true).unwrap();
+        assert_eq!(fs::read_to_string(linked.join("bin/rustc")).unwrap(), "rustc");
+        assert_eq!(fs::read_link(linked.join("bin/rustc-alias")).unwrap(), Path::new("rustc"));
+        assert!(!linked.join("lib/rustlib/src").exists(), "rust-src is not linked");
+
+        let copied = scratch("copy-copied");
+        copy_tree(&from, &copied, false).unwrap();
+        assert_eq!(fs::read_to_string(copied.join("lib/rustlib/src/rust/lib.rs")).unwrap(), "src");
+        // a copy follows symlinks and is writable even where the source was not
+        assert!(fs::symlink_metadata(copied.join("bin/rustc-alias")).unwrap().is_file());
+        assert!(!fs::metadata(copied.join("bin/rustc")).unwrap().permissions().readonly());
+
+        let mut files = walk(&copied).unwrap();
+        files.sort();
+        let names: Vec<_> = files.iter().map(|p| p.strip_prefix(&copied).unwrap().to_path_buf()).collect();
+        assert_eq!(
+            names,
+            [Path::new("bin/rustc"), Path::new("bin/rustc-alias"), Path::new("lib/rustlib/src/rust/lib.rs")]
+        );
+        for d in [from, linked, copied] {
+            fs::set_permissions(d.join("bin/rustc"), fs::Permissions::from_mode(0o644)).ok();
+            fs::remove_dir_all(d).unwrap();
+        }
+    }
+}

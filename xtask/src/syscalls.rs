@@ -146,4 +146,27 @@ mod tests {
         assert!(d.contains("\"names\": [\"arch_prctl\", \"execve\", \"futex\", \"write\"]"), "{d}");
         assert!(d.contains("\"names\": [\"capget\", "), "{d}");
     }
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn parses_the_options_and_the_program() {
+        let o = options(&args(&["--docker", "d.json", "--systemd", "s.conf", "--", "prog", "--docker", "x"])).unwrap();
+        assert_eq!(o.docker, Some(PathBuf::from("d.json")));
+        assert_eq!(o.systemd, Some(PathBuf::from("s.conf")));
+        // everything after `--` belongs to the program, options included
+        assert_eq!(o.program, ["prog", "--docker", "x"]);
+
+        // the first word that is not an option starts the program
+        let o = options(&args(&["prog", "--systemd", "y"])).unwrap();
+        assert_eq!((o.docker, o.systemd), (None, None));
+        assert_eq!(o.program, ["prog", "--systemd", "y"]);
+
+        // no program, or an option without its file, is a usage error
+        assert!(options(&args(&[])).is_none());
+        assert!(options(&args(&["--docker", "d.json", "--"])).is_none());
+        assert!(options(&args(&["--systemd"])).is_none());
+    }
 }

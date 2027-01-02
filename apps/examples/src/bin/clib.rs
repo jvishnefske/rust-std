@@ -188,9 +188,12 @@ fn main() {
         let mut buf = [0 as c_char; 1024];
         match getpwuid_r(getuid(), &mut pwd, buf.as_mut_ptr(), buf.len(), &mut res) {
             0 if !res.is_null() => {
-                println!("getpwuid_r {} {} {}", cstr(pwd.name), pwd.uid, cstr(pwd.dir));
+                // Checked against the /etc/passwd entry the harness passes in (name:uid:dir),
+                // so the account's details are compared here and never printed.
+                let got = format!("{}:{}:{}", cstr(pwd.name), pwd.uid, cstr(pwd.dir));
+                println!("getpwuid_r matches {}", std::env::var("CLIB_PASSWD").is_ok_and(|want| want == got));
                 let again = getpwnam(pwd.name);
-                println!("getpwnam uid {}", if again.is_null() { -1 } else { (*again).uid as i64 });
+                println!("getpwnam uid matches {}", !again.is_null() && (*again).uid == pwd.uid);
             }
             e => println!("getpwuid_r none {e}"),
         }

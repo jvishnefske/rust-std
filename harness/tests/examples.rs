@@ -62,6 +62,12 @@ fn has(out: &str, needle: &str) {
     assert!(out.contains(needle), "expected {needle:?} in output:\n{out}");
 }
 
+/// Like `has`, for a needle built from the user's /etc/passwd entry: the failure
+/// message names what was missing instead of repeating the entry.
+fn has_passwd(out: &str, needle: &str, what: &str) {
+    assert!(out.contains(needle), "expected {what} from /etc/passwd in output:\n{out}");
+}
+
 fn check_hello(e: &Env) {
     let r = e.run("hello", &[], b"", &[]);
     assert_eq!(r.code(), Some(0));
@@ -84,8 +90,8 @@ fn check_args_env(e: &Env) {
     let want = format!("home: {:?}", passwd_home());
     let r = e.run_unset("args-env", &[], &["HOME"]);
     assert_eq!(r.code(), Some(0), "{}", r.stderr());
-    has(&r.stdout(), &want);
-    has(&e.run("args-env", &[], b"", &[("HOME", "")]).stdout(), &want);
+    has_passwd(&r.stdout(), &want, "the home directory (HOME unset)");
+    has_passwd(&e.run("args-env", &[], b"", &[("HOME", "")]).stdout(), &want, "the home directory (HOME empty)");
 }
 
 /// The home directory `getent` reports for the current user, if it comes
@@ -296,7 +302,9 @@ fn check_clib_more(e: &Env) {
 }
 
 fn check_clib(e: &Env) {
-    let r = e.run("clib", &[], b"", &[("CLIB_TEST", "hello")]);
+    let passwd = passwd_entry();
+    let entry = passwd.as_ref().map(|f| format!("{}:{}:{}", f[0], f[2], f[5])).unwrap_or_default();
+    let r = e.run("clib", &[], b"", &[("CLIB_TEST", "hello"), ("CLIB_PASSWD", &entry)]);
     assert_eq!(r.code(), Some(0), "{}", r.stderr());
     let out = r.stdout();
     for line in [
@@ -341,10 +349,11 @@ fn check_clib(e: &Env) {
     has(&out, if chicago { "localtime_r file 16:13 isdst 0 gmtoff -21600 CST" } else { "localtime_r file 22:13 isdst 0 gmtoff 0 UTC" });
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
     has(&out, &format!("gethostname {}\n", host.trim()));
-    match passwd_entry() {
-        Some(f) => {
-            has(&out, &format!("getpwuid_r {} {} {}\n", f[0], f[2], f[5]));
-            has(&out, &format!("getpwnam uid {}\n", f[2]));
+    match passwd {
+        Some(_) => {
+            // clib compares getpwuid_r's entry with `entry` and getpwnam's uid with getpwuid_r's
+            has(&out, "getpwuid_r matches true\n");
+            has(&out, "getpwnam uid matches true\n");
             has(&out, "getpwuid_r small 34");
         }
         None => has(&out, "getpwuid_r none 0"),

@@ -184,7 +184,7 @@ pub unsafe extern "C" fn _start() -> ! {
 /// from the new stack and calls `entry(arg)`, which must not return.
 /// Returns the child tid (or `-errno`) in the parent.
 #[unsafe(naked)]
-pub unsafe extern "C" fn clone_thread(flags: usize, stack: *mut usize, ptid: *mut u32, ctid: *mut u32, tls: usize) -> isize {
+pub unsafe extern "C" fn clone_thread(_flags: usize, _stack: *mut usize, _ptid: *mut u32, _ctid: *mut u32, _tls: usize) -> isize {
     naked_asm!(
         "mov r10, rcx",
         "mov eax, {nr}",
